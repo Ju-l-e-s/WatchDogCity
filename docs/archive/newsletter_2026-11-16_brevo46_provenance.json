@@ -1,0 +1,17 @@
+{
+  "production_campaign_id": 46,
+  "production_list_id": 2,
+  "origin": "Mise à jour manuelle via Brevo, attestée par le fichier .brevo_nov2026_prod_updated.json",
+  "manual_file": "newsletter_2026-11-16_brevo46_manuel.json",
+  "manual_sha256": "ad781fc5c4dca0ff9cb418f333bc85adc203ac584a3bf61f0336641bc4fecc3d",
+  "manual_fact_check_v2": false,
+  "archived_validator_file": "newsletter_2026-11-16_validator_archive_v1.json",
+  "archived_validator_sha256": "3355292290f571256ce7f0ac5d49aac7a8b0e0d13bb35ae7bd515cdb4dcd109d",
+  "archived_fact_check_version": 1,
+  "brevo_status": "sent",
+  "brevo_sent_date": "2026-11-24T15:38:03.000+01:00",
+  "expedited_report": {
+    "sent": 23,
+    "delivered": 23
+  }
+}

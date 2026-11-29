@@ -43,7 +43,7 @@ Le projet intègre un suivi de consommation des jetons (tokens) Gemini directeme
 | Frontend | `npm run build` depuis `frontend/` après installation des dépendances avec `npm ci`. `npm run verify` vérifie les artefacts déjà construits. |
 | Infrastructure CDK | Depuis `cdk/`, `CDK_OUTDIR=cdk.out .venv/bin/python app.py` produit le modèle CloudFormation localement. Préparer l'environnement Python avec `cdk/requirements.txt`, les ZIP Lambda (`make build` à la racine) et les artefacts frontend. Pour une synthèse locale, renseigner `ACM_CERTIFICATE_ARN` avec un ARN de test au format ACM en `us-east-1`. |
 
-La CI vérifie chaque pull request vers `main`. Un push sur `main` lance le pipeline de test et de déploiement AWS défini dans [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). Le caractère bloquant de la vérification des pull requests dépend des règles de protection de branche sur GitHub. La commande `make deploy` déploie aussi vers AWS et nécessite une configuration AWS valide et `ACM_CERTIFICATE_ARN`.
+Pour déployer, ouvrir une pull request vers `main`, attendre les vérifications requises et fusionner après autorisation. La fusion déclenche le pipeline AWS défini dans [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). Les pushes directs sur `main` et les dérogations à sa protection sont interdits. La commande `make deploy` reste réservée aux interventions AWS explicitement autorisées et nécessite une configuration AWS valide et `ACM_CERTIFICATE_ARN`.
 
 Pour le détail des flux de données et des règles de validation, voir [`ARCHITECTURE.md`](ARCHITECTURE.md). Le [guide de transfert technique](docs/technical_handover.md) explique les choix et le fonctionnement du projet.
 
@@ -97,6 +97,8 @@ Un événement Notifier contenant seulement `council_id` prépare le brouillon d
 La commande d’administration `release` prépare une demande d’autorisation liée à la campagne et à son contenu. Après confirmation explicite dans un message distinct, la même commande peut envoyer ou programmer cette campagne. L’opérateur utilise une identité AWS dédiée et une clé d’administration séparée. Voir le [mode opératoire et les tests de migration](docs/GEMINI_MIGRATION_BREVO_RELEASE.md).
 
 DynamoDB conserve `newsletter_campaign_id` dès la préparation. Le webhook ou une invocation `{"council_id":"<ID_DU_CONSEIL>","reconcile_only":true}` renseigne `newsletter_sent_at` lorsque Brevo confirme le statut `sent` et fournit une date valide.
+
+Cette date correspond à l'envoi déclaré par Brevo. Les livraisons se vérifient dans le rapport de campagne. Le [suivi de novembre 2026](docs/email-templates/README.md#suivi-de-novembre-2026) distingue les paramètres archivés du Validator et le contenu envoyé manuellement.
 
 ### Webhook Brevo pour l'envoi manuel
 

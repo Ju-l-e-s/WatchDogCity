@@ -67,13 +67,13 @@
 
                                                                 <div style="margin: 0 0 15px 0; line-height: 1;">
                                                                     <span style="display: inline-block; background-color: #E0F2FE; color: #0369A1; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-right: 6px; margin-bottom: 4px; vertical-align: middle;">{{ item.tag }}</span>
-                                                                    {% if item.has_budget %}
-                                                                    <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle;">💰 {{ item.budget }} €</span>
+                                                                    {% if item.budget_label %}
+                                                                    <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle; white-space: nowrap;">{{ item.budget_label }}</span>
                                                                     {% endif %}
                                                                 </div>
 
                                                                 <div style="font-size: 16px; color: #4B5563; line-height: 1.6; margin: 0;">
-                                                                    <strong style="color: #111827;">Pourquoi ?</strong> {{ item.context }}
+                                                                    <strong style="color: #111827;">La décision :</strong> {{ item.context }}
                                                                     {% if item.impact %}<br><br>
                                                                     <strong style="color: #111827;">Concrètement :</strong> {{ item.impact }}{% endif %}
                                                                 </div>
@@ -105,8 +105,8 @@
                                                                 <div style="margin: 0 0 15px 0; line-height: 1;">
                                                                     <span style="display: inline-block; background-color: #FEE2E2; color: #991B1B; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-right: 6px; margin-bottom: 4px; vertical-align: middle;">Vote non unanime</span>
                                                                     <span style="display: inline-block; background-color: #FEF3C7; color: #92400E; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-right: 6px; margin-bottom: 4px; vertical-align: middle;">🗳️ {{ item.vote_details }}</span>
-                                                                    {% if item.has_budget %}
-                                                                    <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle;">💰 {{ item.budget }} €</span>
+                                                                    {% if item.budget_label %}
+                                                                    <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle; white-space: nowrap;">{{ item.budget_label }}</span>
                                                                     {% endif %}
                                                                 </div>
 

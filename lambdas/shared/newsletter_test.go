@@ -75,16 +75,41 @@ func TestColdNewsletterStatsNovemberCouncilVoteBreakdown(t *testing.T) {
 }
 
 func TestColdNewsletterPromptPrioritizesBroadPublicImpactOverOneOffEvent(t *testing.T) {
-	prompt := buildColdNewsletterPrompt("Conseil municipal", "2026-11-16", nil, coldNewsletterStats{}, "", 1, 12)
+	cold := []ColdDeliberation{
+		{ID: "service.pdf", TopicTag: "Administration", Title: "Horaires du service d'accueil"},
+		{ID: "budget.pdf", TopicTag: "Budget", Title: "Ajustement comptable", BudgetImpact: 10_000_000},
+	}
+	prompt := buildColdNewsletterPrompt("Conseil municipal", "2026-11-16", cold, coldNewsletterStats{}, "", 1, 12)
 	for _, want := range []string{
 		"La portée pour les habitants détermine aussi le choix entre 'adopted' et 'briefs'",
 		"le recensement ou les crèches",
 		"les tarifs des forains d'un carnaval",
 		"place la mesure événementielle dans 'briefs'",
+		"Le montant d'un budget ne suffit pas à justifier un article",
+		"Les ajustements comptables sans effet concret documenté peuvent rester en brève",
+		"N'impose aucun nombre d'articles",
+		"- ID: service.pdf",
+		"- ID: budget.pdf",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("newsletter prompt missing editorial priority %q", want)
 		}
+	}
+}
+
+func TestArchivedBudgetLabelsKeepOnlyScalarAmounts(t *testing.T) {
+	archive := NewsletterParams{FactCheckVersion: 1,
+		Tensions: []TensionItem{{Budget: "500 €", HasBudget: true}},
+		Adopted: []AdoptedItem{
+			{Budget: "Paiements 1 200 000 € ; autorisation 500 000", HasBudget: true},
+			{BudgetLabel: "−1,2 M€"},
+		},
+	}
+	prepared := archive.WithArchivedBudgetLabels()
+	if prepared.Tensions[0].BudgetLabel != "500 €" || prepared.Adopted[0].BudgetLabel != "" ||
+		prepared.Adopted[1].BudgetLabel != "−1,2 M€" || prepared.FactCheckVersion != 1 ||
+		archive.Tensions[0].BudgetLabel != "" || prepared.Tensions[0].Budget != archive.Tensions[0].Budget {
+		t.Fatalf("unexpected compatibility conversion: %+v", prepared)
 	}
 }
 
@@ -99,9 +124,6 @@ func TestFormatBudgetChangesKeepsAPAndCPAmountsDistinct(t *testing.T) {
 			t.Fatalf("budget changes %q missing %q", got, want)
 		}
 	}
-	if got := formatBudgetChangesForTemplate([]BudgetChange{{Scope: "AP", Direction: "BAISSE", Label: "École Prévert", Amount: 500_000}}); strings.HasSuffix(got, " €") {
-		t.Fatalf("template budget value should not duplicate its trailing currency symbol: %q", got)
-	}
 }
 
 func TestFinalizeNewsletterUsesSourceBudgetChangesInsteadOfModelBudget(t *testing.T) {
@@ -109,19 +131,17 @@ func TestFinalizeNewsletterUsesSourceBudgetChangesInsteadOfModelBudget(t *testin
 		{Scope: "CP", Direction: "BAISSE", Label: "Total des crédits de paiement", Amount: 1_200_000, Period: "2026"},
 		{Scope: "AP", Direction: "BAISSE", Label: "École Prévert", Amount: 500_000},
 	}}}
-	params := &NewsletterParams{Adopted: []AdoptedItem{{SourceID: "D10.pdf", Budget: "1200000", HasBudget: true}}}
+	impact := "Les paiements prévus en 2026 baissent de 1,2 million d'euros. Le budget autorisé sur plusieurs années pour l'école Prévert baisse de 500 000 €."
+	params := &NewsletterParams{Adopted: []AdoptedItem{{SourceID: "D10.pdf", Budget: "1200000", HasBudget: true, Impact: impact}}}
 	finalizeNewsletterParams(params, "2026-11-16", cold, coldNewsletterStats{}, "", 1, 12)
-	budget := params.Adopted[0].Budget
-	for _, want := range []string{"Paiements prévus en 2026 (CP)", "baisse de 1 200 000 €", "Enveloppe autorisée pour engager le projet sur plusieurs années (AP)", "baisse de 500 000"} {
-		if !strings.Contains(budget, want) {
-			t.Fatalf("newsletter budget %q missing %q", budget, want)
-		}
+	item := params.Adopted[0]
+	if item.BudgetLabel != "−1,2 M€" || item.Budget != "" || item.HasBudget || item.Impact != impact {
+		t.Fatalf("unexpected budget badge or copy: %+v", item)
 	}
-	if strings.Contains(strings.ToLower(budget), "dépense") {
-		t.Fatalf("AP/CP adjustment was mislabelled as a financial flow: %q", budget)
-	}
-	if strings.HasSuffix(budget, " €") {
-		t.Fatalf("budget value should leave the final currency symbol to the template: %q", budget)
+	cold[0].BudgetChanges[0].Label = "Un projet parmi plusieurs"
+	finalizeNewsletterParams(params, "2026-11-16", cold, coldNewsletterStats{}, "", 1, 12)
+	if params.Adopted[0].BudgetLabel != "" {
+		t.Fatal("ambiguous budget changes should not select a badge")
 	}
 }
 
@@ -214,5 +234,16 @@ func TestSourceAmountQualifiedRequiresCapInCopy(t *testing.T) {
 	}
 	if !sourceAmountQualified("D18.pdf", "1 200", "La dépense atteindra au maximum 1 200 euros.", cold) {
 		t.Fatal("qualified ceiling was rejected")
+	}
+	stadium := ColdDeliberation{ID: "D02.pdf", BudgetImpact: 394_000, Summary: "Une subvention maximale de 394 000 euros est approuvée."}
+	for _, input := range []struct{ budget, context, want string }{
+		{"394 000", "La ville approuve une subvention plafonnée à 394 000 €.", "394 000 €"},
+		{"394 000", "La ville a versé 394 000 €.", ""},
+		{"Plafond de 394 000", "La ville approuve une subvention plafonnée à 394 000 €.", ""},
+	} {
+		_, got := newsletterBudgetFields(input.budget, stadium.ID, input.context, stadium, []ColdDeliberation{stadium})
+		if got != input.want {
+			t.Errorf("budget %q, context %q: got %q, want %q", input.budget, input.context, got, input.want)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -77,17 +78,19 @@ type TensionItem struct {
 	Impact      string `json:"impact"`
 	Budget      string `json:"budget"`
 	HasBudget   bool   `json:"has_budget"`
+	BudgetLabel string `json:"budget_label,omitempty"`
 	VoteDetails string `json:"vote_details"`
 }
 
 type AdoptedItem struct {
-	SourceID  string `json:"source_id"`
-	Tag       string `json:"tag"`
-	Title     string `json:"title"`
-	Context   string `json:"context"`
-	Impact    string `json:"impact"`
-	Budget    string `json:"budget"`
-	HasBudget bool   `json:"has_budget"`
+	SourceID    string `json:"source_id"`
+	Tag         string `json:"tag"`
+	Title       string `json:"title"`
+	Context     string `json:"context"`
+	Impact      string `json:"impact"`
+	Budget      string `json:"budget"`
+	HasBudget   bool   `json:"has_budget"`
+	BudgetLabel string `json:"budget_label,omitempty"`
 }
 
 type BriefItem struct {
@@ -170,10 +173,97 @@ func formatBudgetChangesFR(changes []BudgetChange) string {
 	return strings.Join(parts, "; ")
 }
 
-// The Brevo template adds a final currency symbol to the Budget field. Keep
-// symbols on individual rows, but omit the trailing one from the whole value.
-func formatBudgetChangesForTemplate(changes []BudgetChange) string {
-	return strings.TrimSuffix(formatBudgetChangesFR(changes), " €")
+func budgetChangeBadge(changes []BudgetChange) string {
+	if len(changes) == 0 {
+		return ""
+	}
+	change := changes[0]
+	if len(changes) > 1 {
+		// A single, explicitly identified payment total can lead an article
+		// whose other amounts are multiyear authorizations. Never infer a total.
+		change = BudgetChange{}
+		for _, candidate := range changes {
+			if candidate.Scope == "AP" {
+				continue
+			}
+			label := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(candidate.Label)), "’", "'")
+			paymentTotal := label == "ensemble des projets d'investissement" || label == "total des crédits de paiement"
+			if candidate.Scope != "CP" || change.Scope != "" ||
+				!paymentTotal {
+				return ""
+			}
+			change = candidate
+		}
+	}
+	if change.Amount <= 0 || (change.Scope != "AP" && change.Scope != "CP") ||
+		(change.Scope == "CP" && strings.TrimSpace(change.Period) == "") {
+		return ""
+	}
+	sign := "+"
+	switch change.Direction {
+	case "BAISSE":
+		sign = "−"
+	case "HAUSSE":
+	default:
+		return ""
+	}
+	if change.Amount >= 1_000_000 && change.Amount%100_000 == 0 {
+		whole, decimal := change.Amount/1_000_000, change.Amount/100_000%10
+		if decimal == 0 {
+			return fmt.Sprintf("%s%d M€", sign, whole)
+		}
+		return fmt.Sprintf("%s%d,%d M€", sign, whole, decimal)
+	}
+	return sign + formatBudgetFR(change.Amount) + " €"
+}
+
+var newsletterBudgetNumber = regexp.MustCompile(`^(?:[0-9]+|[0-9]{1,3}(?:[ .\x{00A0}\x{202F}][0-9]{3})+)[\s\x{00A0}\x{202F}]*€?$`)
+
+func canonicalNewsletterBudget(budget string) string {
+	budget = strings.TrimSpace(budget)
+	if !newsletterBudgetNumber.MatchString(budget) {
+		return ""
+	}
+	amount, err := strconv.ParseInt(newsletterAmountDigits.ReplaceAllString(budget, ""), 10, 64)
+	if err != nil || amount == 0 {
+		return ""
+	}
+	return formatBudgetFR(amount)
+}
+
+// WithArchivedBudgetLabels adapts old scalar amounts for display without
+// altering the archived parameters or their validation metadata.
+func (p NewsletterParams) WithArchivedBudgetLabels() NewsletterParams {
+	label := func(current, budget string, hasBudget bool) string {
+		if current == "" && hasBudget {
+			if amount := canonicalNewsletterBudget(budget); amount != "" {
+				return amount + " €"
+			}
+		}
+		return current
+	}
+	p.Tensions = slices.Clone(p.Tensions)
+	for i := range p.Tensions {
+		item := &p.Tensions[i]
+		item.BudgetLabel = label(item.BudgetLabel, item.Budget, item.HasBudget)
+	}
+	p.Adopted = slices.Clone(p.Adopted)
+	for i := range p.Adopted {
+		item := &p.Adopted[i]
+		item.BudgetLabel = label(item.BudgetLabel, item.Budget, item.HasBudget)
+	}
+	return p
+}
+
+func newsletterBudgetFields(budget, sourceID, copyText string, source ColdDeliberation, cold []ColdDeliberation) (legacy, label string) {
+	if len(source.BudgetChanges) != 0 {
+		return "", budgetChangeBadge(source.BudgetChanges)
+	}
+	legacy = canonicalNewsletterBudget(budget)
+	if legacy == "" || !sourceAmountQualified(sourceID, legacy, copyText, cold) {
+		return "", ""
+	}
+	return legacy, legacy + " €"
 }
 
 func plural(n int) string {
@@ -389,7 +479,7 @@ func buildColdNewsletterPrompt(
       "source_id": "copie exacte de l'ID de la délibération fournie",
       "tag": "Administration, Sport, Budget, Sécurité, Environnement, Mobilité, Social, Culture, Urbanisme ou Éducation",
       "title": "Titre vulgarisé",
-      "context": "2 à 3 phrases maximum. Commence par la décision votée, puis explique le besoin ou le contexte factuel : c'est le 'Pourquoi ?'. Ne répète pas l'effet pratique réservé au champ impact.",
+      "context": "2 à 3 phrases maximum. Commence par la décision votée, puis ajoute le contexte utile. Ne répète pas l'effet pratique réservé au champ impact.",
       "impact": "Décris en 1 à 2 phrases la mesure pratique ou chiffrée distincte pour les habitants : c'est le 'Concrètement'. Appuie-toi sur le champ 'Impact' fourni sans répéter la décision ou le contexte. Si aucun effet distinct n'est documenté, laisse ce champ vide.",
       "budget": "X € (LAISSER VIDE '' SI IMPACT NUL)",
       "has_budget": true
@@ -411,15 +501,15 @@ func buildColdNewsletterPrompt(
 	sb.WriteString("\n\nCONSIGNES ÉDITORIALES ET LOGIQUES :\n")
 	sb.WriteString("- PRIORITÉ ABSOLUE : Toute délibération avec des votes contre DOIT figurer dans 'tensions'. Une abstention seule peut y figurer seulement si un désaccord est explicitement documenté. Une abstention ne prouve pas qu'un débat a eu lieu.\n")
 	sb.WriteString("- TRAÇABILITÉ : Copie l'ID source de chaque délibération dans source_id. Une délibération ne doit apparaître qu'une seule fois entre les trois sections. N'invente ni ID, ni décision, ni montant.\n")
-	sb.WriteString("- ORDRE DES DÉCISIONS ADOPTÉES : Classe d'abord les décisions aux conséquences concrètes les plus larges pour les habitants. Si le VOTE DES TAUX d'imposition est présent, place-le en premier. La première phrase de contexte des décisions mises en avant doit commencer par l'acteur ('Le conseil municipal', 'La ville') et le verbe de sa décision ('approuve', 'attribue', 'autorise', 'adopte'), puis nommer l'objet sans pronom qui renvoie à une phrase précédente. Place l'explication du contexte après cette phrase.\n")
+	sb.WriteString("- ORDRE DES DÉCISIONS ADOPTÉES : Classe d'abord les décisions aux conséquences concrètes les plus larges pour les habitants. La première phrase de contexte des décisions mises en avant doit commencer par l'acteur ('Le conseil municipal', 'La ville') et le verbe de sa décision ('approuve', 'attribue', 'autorise', 'adopte'), puis nommer l'objet sans pronom qui renvoie à une phrase précédente. Place l'explication du contexte après cette phrase.\n")
 	sb.WriteString("- SÉLECTION DES SUJETS MIS EN AVANT : La portée pour les habitants détermine aussi le choix entre 'adopted' et 'briefs', pas seulement l'ordre dans 'adopted'. Priorise les décisions qui concernent largement la population ou un service municipal régulier (par exemple le recensement ou les crèches) avant les mesures ponctuelles destinées aux organisateurs d'un événement (par exemple les tarifs des forains d'un carnaval). Si l'espace est limité, garde la décision de portée générale dans 'adopted' et place la mesure événementielle dans 'briefs'. Ne fais pas remonter un sujet événementiel simplement parce qu'il est concret ou facile à résumer.\n")
-	sb.WriteString("- POURQUOI / CONCRÈTEMENT : Dans adopted[], 'context' présente la décision et son motif ou contexte documenté ; 'impact' apporte uniquement un effet pratique ou chiffré distinct. Ne reformule pas la même mesure dans les deux champs. Si la source ne permet pas d'ajouter un effet distinct, laisse 'impact' vide.\n")
+	sb.WriteString("- LA DÉCISION / CONCRÈTEMENT : Dans adopted[], 'context' présente ce que le conseil a voté et le contexte utile. 'impact' décrit les effets prévus ou constatés que la source établit. Si la source ne permet pas d'ajouter un effet distinct, laisse 'impact' vide.\n")
 	sb.WriteString("- IMPACT DES VOTES NON UNANIMES : Dans tensions[], renseigne 'impact' dès qu'un effet concret pour les habitants est documenté dans le champ Impact de la source. Distingue cet effet du vote et du contexte. Si aucun effet citoyen n'est documenté, laisse 'impact' vide plutôt que d'inventer ou de répéter 'context'.\n")
-	sb.WriteString("- HIÉRARCHISATION DES BUDGETS : Les délibérations adoptées avec les plus gros budgets (notamment les budgets supplémentaires, Comptes Financiers Uniques (CFU), Comptes Administratifs, etc.) DOIVENT figurer en priorité dans la section 'adopted' avec leurs détails, et non pas dans les simples résumés ('briefs').\n")
+	sb.WriteString("- NOMBRE ET CHOIX DES ARTICLES : Choisis les articles selon l'intérêt concret pour les habitants, la portée des effets, la clarté du changement et le contexte documenté. Le montant d'un budget ne suffit pas à justifier un article. Les ajustements comptables sans effet concret documenté peuvent rester en brève. N'impose aucun nombre d'articles.\n")
 	sb.WriteString("- VULGARISATION INDEMNITÉS : Pour les indemnités des élus, explique simplement : 'Le conseil définit légalement la rémunération des élus pour leur travail, selon un barème national basé sur la taille de la ville'.\n")
 	sb.WriteString("- INTERDICTION ABSOLUE DU JARGON COMPTABLE ET LÉGAL : Bannis tout vocabulaire administratif, technocratique ou juridique brut. Pas de codes d'imputation (ex: Chapitres budgétaires, articles comptables). Ne cite pas d'articles de loi bruts, utilise plutôt 'Conformément à la loi...'. Vulgarise systématiquement tous les acronymes ou termes techniques lors de leur première apparition. Pour AP, explique 'enveloppe autorisée pour engager un projet sur plusieurs années' ; pour CP, explique 'somme que la Ville est autorisée à payer pendant une année donnée'. Ne dis pas que ces sommes ont été dépensées si le document décrit seulement des crédits prévus.\n")
 	sb.WriteString("- STYLE JOURNALISTIQUE PÉDAGOGIQUE : Traduis les termes administratifs complexes en langage clair. Par exemple, au lieu de parler de budget supplémentaire ou d'ajustements de crédits, explique : 'Le conseil ajuste les comptes en cours d'année pour modifier les crédits de l'année.' Évite les répétitions vides ou tautologiques (ne pas écrire 'le budget est concentré sur le budget').\n")
-	sb.WriteString("- HUMANISATION DES CHIFFRES : Dans les champs textuels ('context', 'impact', 'summary'), arrondis systématiquement les grands chiffres pour faciliter la lecture (ex: écris 'environ 7 millions d'euros' au lieu de '7 034 925,77 €'). Garde exact un chiffre dont l’arrondi change le sens. Le champ budget est l’indicateur historique en euros entiers.\n")
+	sb.WriteString("- CHIFFRES LISIBLES : Écris par exemple '1,2 million d’euros' pour 1 200 000 €. Conserve le montant exact, la date et les conditions importantes. Si la source donne un ordre de grandeur, conserve sa précision. Le champ budget contient uniquement un montant en euros entiers.\n")
 	sb.WriteString("- RECADRAGE DES TENSIONS : Ne qualifie jamais un vote non unanime de débat ou de controverse sans preuve explicite. Décris séparément les voix contre et les abstentions. N'y inclus jamais les procédures administratives obligatoires.\n")
 	sb.WriteString("- NEUTRALITÉ ET IMPACTS : Pour le champ 'impact', décris les conséquences concrètes et opérationnelles en te basant sur le champ 'Impact' d'entrée. Bannis absolument toutes les notions subjectives ou politiques partisanes (comme 'le bien-être', 'la sécurité', 'le confort', 'le dynamisme'). Si aucun impact concret n'est mentionné ou s'il vaut 'Néant', laisse le champ vide.\n")
 	sb.WriteString("- PÉDAGOGIE ET NEUTRALITÉ : Agis en traducteur neutre. Bannis le jargon juridique et administratif. N'utilise aucune formulation partisane.\n")
@@ -433,7 +523,7 @@ func buildColdNewsletterPrompt(
 	sb.WriteString("- INTERDICTION FORMELLE : N'ajoute JAMAIS de liens HTML ou de texte 'En savoir plus' dans les champs context ou impact.\n")
 	sb.WriteString("- CATÉGORISATION STRICTE : Police et Vidéoprotection → Sécurité. Clubs sportifs → Sport.\n")
 	sb.WriteString("- AFFICHAGE CONDITIONNEL : Ne mentionne pas de budget ('0 €') si l'impact est nul. Laisse le champ budget vide.\n")
-	sb.WriteString("- VARIATIONS BUDGÉTAIRES : Les données distinguent l'enveloppe autorisée pour engager un projet sur plusieurs années (AP) et les paiements prévus pour une année donnée (CP). Présente ces notions en langage courant, avec la période, le libellé et chaque montant ; ce sont des ajustements de budget, pas des dépenses ou recettes. Ne fusionne pas ces lignes. Le texte final inclura les faits indispensables à chaque format.\n")
+	sb.WriteString("- VARIATIONS BUDGÉTAIRES : Lorsqu'un montant est essentiel à la décision, explique-le en langage courant avec le projet concerné et sa période. N'affirme pas un montant si les données se contredisent. Distingue les paiements prévus pour l'année et le budget autorisé sur plusieurs années. Laisse le champ budget vide pour ces décisions : le badge est calculé après rédaction. N'assimile pas une réduction du budget prévisionnel à une économie réalisée.\n")
 	sb.WriteString("- COUVERTURE : Dans un article, présente la décision et les faits qui permettent de la comprendre. Une brève conserve le stade, le chiffre, la condition ou le vote qui change le sens. Le système peut ajouter les faits structurés ARTICLE/BRIEF à la version finale. Le contexte, l'impact et la brève doivent respecter ces faits. Toute délibération signalée « portée citoyenne prioritaire » figure dans adopted[] ou tensions[], selon son vote.\n")
 	sb.WriteString("- STYLE : descriptif, factuel, neutre. Phrases courtes. Aucun adjectif évaluatif (excellent, ambitieux, coûteux, important, crucial…).\n\n")
 
@@ -448,26 +538,14 @@ func buildColdNewsletterPrompt(
 	fmt.Fprintf(&sb, "- total_councils : %d\n", totalCouncils)
 	fmt.Fprintf(&sb, "- total_delibs : %d\n\n", totalDelibs)
 
-	// ── Filtering funnel (relevance entonnoir) ────────────────────────────────
-	var tensions []ColdDeliberation
-	var major []ColdDeliberation
-	var local []ColdDeliberation
+	var tensions, adopted []ColdDeliberation
 
 	for _, d := range cold {
 		if nonUnanimousNewsletterItem(d) {
 			tensions = append(tensions, d)
 			continue
 		}
-		if civicPriority(d) || d.IsSubstantial || d.BudgetImpact >= 5000 || len(d.BudgetChanges) > 0 {
-			major = append(major, d)
-			continue
-		}
-		isPlaisir := d.TopicTag == "Sport" || d.TopicTag == "Culture" || d.TopicTag == "Social"
-		if d.BudgetImpact >= 500 && isPlaisir {
-			local = append(local, d)
-			continue
-		}
-		// Below thresholds and non-contentious: excluded (bruit).
+		adopted = append(adopted, d)
 	}
 
 	sb.WriteString("\nDÉLIBÉRATIONS AVEC DES VOIX CONTRE OU DES ABSTENTIONS ET UN DÉSACCORD DOCUMENTÉ (A METTRE DANS tensions[]) :\n")
@@ -493,14 +571,13 @@ func buildColdNewsletterPrompt(
 		sb.WriteString("(néant)\n")
 	}
 
-	sb.WriteString("\nDÉLIBÉRATIONS ADOPTÉES SIGNIFICATIVES (A FILTRER POUR adopted[] et briefs[]) :\n")
-	significant := append(major, local...)
-	for _, d := range significant {
+	sb.WriteString("\nDÉLIBÉRATIONS À RÉPARTIR ENTRE adopted[] ET briefs[] SELON LEUR PORTÉE :\n")
+	for _, d := range adopted {
 		fmt.Fprintf(&sb, "- ID: %s\n  Titre: %s\n  Tag: %s | Budget: %d€ | Type: %s | Note financière: %s | Variations AP/CP: %s\n  Décision votée: %s\n  Résumé: %s\n  Impact: %s\n\n",
 			d.ID, d.Title, d.TopicTag, d.BudgetImpact, d.BudgetType, d.BudgetNote, formatBudgetChangesFR(d.BudgetChanges), d.Decision, d.Summary, d.Impacts)
 		writeNewsletterSourceFacts(&sb, d)
 	}
-	if len(significant) == 0 {
+	if len(adopted) == 0 {
 		sb.WriteString("(néant)\n")
 	}
 
@@ -654,24 +731,6 @@ func finalizeNewsletterParams(params *NewsletterParams, councilDate string,
 	params.BudgetTotal = ""
 	params.HasGlobalBudget = false
 
-	// Re-format budget strings: extract raw integer from whatever Gemini emitted
-	// (e.g. "20 000 €", "20000", "20.000") and produce canonical "X XXX" spacing.
-	reNonDigit := regexp.MustCompile(`\D`)
-	formatBudgetStr := func(s string) string {
-		if s == "" {
-			return ""
-		}
-		digitsOnly := reNonDigit.ReplaceAllString(s, "")
-		if digitsOnly == "" {
-			return ""
-		}
-		val, err := strconv.ParseInt(digitsOnly, 10, 64)
-		if err != nil || val == 0 {
-			return ""
-		}
-		return formatBudgetFR(val)
-	}
-
 	// Strip any link text the model may have appended despite the rule.
 	reLink := regexp.MustCompile(`(?i)\s*(en savoir plus[^.]*|voir sur le site[^.]*|→[^\n]*)$`)
 	stripLinks := func(s string) string {
@@ -680,19 +739,12 @@ func finalizeNewsletterParams(params *NewsletterParams, councilDate string,
 
 	sources := newsletterSources(cold)
 	for i := range params.Tensions {
-		if changes := budgetChangesForID(params.Tensions[i].SourceID, cold); len(changes) > 0 {
-			params.Tensions[i].Budget = formatBudgetChangesForTemplate(changes)
-		} else {
-			params.Tensions[i].Budget = formatBudgetStr(params.Tensions[i].Budget)
-		}
-		params.Tensions[i].HasBudget = params.Tensions[i].Budget != ""
-		params.Tensions[i].Context = addNewsletterFactLines(stripLinks(params.Tensions[i].Context),
-			newsletterFactLines(sources[params.Tensions[i].SourceID], "tensions"))
-		params.Tensions[i].Impact = stripLinks(params.Tensions[i].Impact)
-		if params.Tensions[i].HasBudget && !sourceAmountQualified(params.Tensions[i].SourceID, params.Tensions[i].Budget, params.Tensions[i].Context+" "+params.Tensions[i].Impact, cold) {
-			params.Tensions[i].Budget = ""
-			params.Tensions[i].HasBudget = false
-		}
+		item := &params.Tensions[i]
+		source := sources[item.SourceID]
+		item.Context = addNewsletterFactLines(stripLinks(item.Context), newsletterFactLines(source, "tensions"))
+		item.Impact = stripLinks(item.Impact)
+		item.Budget, item.BudgetLabel = newsletterBudgetFields(item.Budget, item.SourceID, item.Context+" "+item.Impact, source, cold)
+		item.HasBudget = item.Budget != ""
 		for _, d := range cold {
 			if d.ID == "" || d.ID != params.Tensions[i].SourceID {
 				continue
@@ -709,21 +761,12 @@ func finalizeNewsletterParams(params *NewsletterParams, councilDate string,
 		}
 	}
 	for i := range params.Adopted {
-		if changes := budgetChangesForID(params.Adopted[i].SourceID, cold); len(changes) > 0 {
-			params.Adopted[i].Budget = formatBudgetChangesForTemplate(changes)
-		} else {
-			params.Adopted[i].Budget = formatBudgetStr(params.Adopted[i].Budget)
-		}
-		params.Adopted[i].HasBudget = params.Adopted[i].Budget != ""
-		params.Adopted[i].Context = addNewsletterFactLines(stripLinks(params.Adopted[i].Context),
-			newsletterFactLines(sources[params.Adopted[i].SourceID], "adopted"))
-		params.Adopted[i].Impact = stripLinks(params.Adopted[i].Impact)
-		// A bare number is misleading for recurring rents and fees. When the
-		// model omits the period or a variable part, hide the amount badge.
-		if params.Adopted[i].HasBudget && !sourceAmountQualified(params.Adopted[i].SourceID, params.Adopted[i].Budget, params.Adopted[i].Context+" "+params.Adopted[i].Impact, cold) {
-			params.Adopted[i].Budget = ""
-			params.Adopted[i].HasBudget = false
-		}
+		item := &params.Adopted[i]
+		source := sources[item.SourceID]
+		item.Context = addNewsletterFactLines(stripLinks(item.Context), newsletterFactLines(source, "adopted"))
+		item.Impact = stripLinks(item.Impact)
+		item.Budget, item.BudgetLabel = newsletterBudgetFields(item.Budget, item.SourceID, item.Context+" "+item.Impact, source, cold)
+		item.HasBudget = item.Budget != ""
 	}
 	for i := range params.Briefs {
 		item := &params.Briefs[i]
@@ -736,15 +779,6 @@ func finalizeNewsletterParams(params *NewsletterParams, councilDate string,
 	}
 	params.MainIssue = deterministicMainIssue(params)
 
-}
-
-func budgetChangesForID(sourceID string, cold []ColdDeliberation) []BudgetChange {
-	for _, d := range cold {
-		if d.ID == sourceID && sourceID != "" {
-			return d.BudgetChanges
-		}
-	}
-	return nil
 }
 
 func mentionsBudgetPeriod(s string) bool {
@@ -773,9 +807,8 @@ func sourceAmountQualified(sourceID, budget, copyText string, cold []ColdDeliber
 		if strings.Contains(sourceInfo, "variable") && !strings.Contains(copyText, "variable") {
 			return false
 		}
-		budgetNote := strings.ToLower(d.BudgetNote)
-		if (strings.Contains(budgetNote, "maxim") || strings.Contains(budgetNote, "plafond")) &&
-			!(strings.Contains(copyText, "maxim") || strings.Contains(copyText, "plafond") || strings.Contains(copyText, "jusqu'à")) {
+		if (strings.Contains(sourceInfo, "maxim") || strings.Contains(sourceInfo, "plafon")) &&
+			!(strings.Contains(copyText, "maxim") || strings.Contains(copyText, "plafon") || strings.Contains(copyText, "jusqu'à") || strings.Contains(copyText, "jusqu’à")) {
 			return false
 		}
 	}

@@ -218,7 +218,7 @@ func sendTestNewsletter(ctx context.Context, client httpSender, apiKey string, c
 			"name": "L'Observatoire de Bègles", "email": senderEmail,
 		},
 		"recipients": map[string]any{"listIds": []int{testNewsletterListID}},
-		"params":     council.Params,
+		"params":     council.Params.WithArchivedBudgetLabels(),
 	}
 	if htmlContent != "" {
 		payload["htmlContent"] = htmlContent

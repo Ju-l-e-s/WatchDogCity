@@ -655,7 +655,7 @@ func (d *notifierDeps) prepareDraft(ctx context.Context, params *NewsletterParam
 }
 
 func (d *notifierDeps) updateDraftCampaign(ctx context.Context, campaignID int, params *NewsletterParams) error {
-	paramsJSON, err := json.Marshal(params)
+	paramsJSON, err := json.Marshal(params.WithArchivedBudgetLabels())
 	if err != nil {
 		return fmt.Errorf("marshal newsletter params: %w", err)
 	}
@@ -780,7 +780,7 @@ func (d *notifierDeps) campaignPage(ctx context.Context, offset int) ([]brevoCam
 
 func (d *notifierDeps) createCampaign(ctx context.Context, params *NewsletterParams, name string) (int, error) {
 	// Convert params struct → map[string]interface{} for the Brevo params field
-	paramsJSON, err := json.Marshal(params)
+	paramsJSON, err := json.Marshal(params.WithArchivedBudgetLabels())
 	if err != nil {
 		return 0, fmt.Errorf("marshal newsletter params: %w", err)
 	}

@@ -8,6 +8,25 @@ import (
 	"testing"
 )
 
+func TestLegacyAccountingAdjustmentCanStayInBriefs(t *testing.T) {
+	cold := []ColdDeliberation{{ID: "budget.pdf", TopicTag: "Budget", BudgetChanges: []BudgetChange{
+		{Scope: "CP", Direction: "BAISSE", Label: "Total des crédits de paiement", Amount: 1_200_000, Period: "2026"},
+		{Scope: "AP", Direction: "BAISSE", Label: "École Prévert", Amount: 500_000},
+	}}}
+	summary := "Le conseil a actualisé les budgets de plusieurs projets municipaux. Le montant total autorisé pour l'école Prévert est réduit de 500 000 €."
+	params := NewsletterParams{Briefs: []BriefItem{{SourceID: "budget.pdf", Tag: "Budget", Summary: summary}}}
+	if err := validateNewsletterSourceLinks(&params, cold); err != nil {
+		t.Fatal(err)
+	}
+	finalizeNewsletterParams(&params, "2026-11-16", cold, coldNewsletterStats{}, "", 1, 1)
+	if params.Briefs[0].Summary != summary || len(params.Adopted) != 0 {
+		t.Fatalf("accounting brief gained unsupported editorial requirements: %+v", params.Briefs)
+	}
+	if err := validateNewsletterCoverage(&params, cold); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPilotNewsletterCoverageAndEligibility(t *testing.T) {
 	data, err := os.ReadFile("../worker/corpus/pilot_2026-11_baseline.json")
 	if err != nil {

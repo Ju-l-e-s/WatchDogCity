@@ -32,12 +32,9 @@ func newsletterFactLines(d ColdDeliberation, section string) []string {
 		}
 		return lines
 	}
-	// A legacy record can still supply exact AP/CP adjustments and recorded
-	// votes. No inferred conditions or source locations are added.
+	// Legacy records can supply exact votes. Their budget rows have no
+	// audience annotations, so let the brief retain the documented essentials.
 	if section == "briefs" || (section == "adopted" && d.Abstention != nil && *d.Abstention > 0) {
-		if len(d.BudgetChanges) > 0 && section == "briefs" {
-			lines = append(lines, formatBudgetChangesFR(d.BudgetChanges))
-		}
 		if (d.Contre != nil && *d.Contre > 0) || (d.Abstention != nil && *d.Abstention > 0) {
 			lines = append(lines, (SourceFact{Label: "Vote du conseil",
 				Vote: &SourceVote{For: d.Pour, Against: d.Contre, Abstain: d.Abstention}}).Text())

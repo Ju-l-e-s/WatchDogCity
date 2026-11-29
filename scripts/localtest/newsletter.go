@@ -350,8 +350,8 @@ const htmlTemplate = `<!DOCTYPE html>
                         <div style="margin: 0 0 12px 0; line-height: 1;">
                             <span style="display: inline-block; background-color: #FEE2E2; color: #991B1B; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-right: 6px; margin-bottom: 4px; vertical-align: middle;">⚡ Débat</span>
                             <span style="display: inline-block; background-color: #FEF3C7; color: #92400E; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-right: 6px; margin-bottom: 4px; vertical-align: middle;">🗳️ {{.VoteDetails}}</span>
-                            {{if .HasBudget}}
-                            <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle;">💰 {{.Budget}} €</span>
+                            {{if .BudgetLabel}}
+                            <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle; white-space: nowrap;">{{.BudgetLabel}}</span>
                             {{end}}
                         </div>
 
@@ -378,13 +378,13 @@ const htmlTemplate = `<!DOCTYPE html>
                         <!-- UPPER BADGES -->
                         <div style="margin: 0 0 12px 0; line-height: 1;">
                             <span style="display: inline-block; background-color: #E0F2FE; color: #0369A1; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-right: 6px; margin-bottom: 4px; vertical-align: middle;">{{.Tag}}</span>
-                            {{if .HasBudget}}
-                            <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle;">💰 {{.Budget}} €</span>
+                            {{if .BudgetLabel}}
+                            <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle; white-space: nowrap;">{{.BudgetLabel}}</span>
                             {{end}}
                         </div>
 
                         <p style="margin: 0 0 8px 0; font-size: 15px; color: #4B5563; line-height: 1.6;">
-                            <strong style="color: #111827;">Pourquoi ?</strong> {{.Context}}
+                            <strong style="color: #111827;">La décision :</strong> {{.Context}}
                         </p>
                         <p style="margin: 0; font-size: 15px; color: #4B5563; line-height: 1.6;">
                             <strong style="color: #111827;">Concrètement :</strong> {{.Impact}}

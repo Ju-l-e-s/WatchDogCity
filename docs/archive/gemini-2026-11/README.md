@@ -11,7 +11,7 @@ Les [quatre PDF de conception, leurs annotations et les deux premiers lots](../.
 
 ## Rejeu des bancs avec les données figées
 
-Depuis la racine, assembler un répertoire temporaire à partir de la base `c9b8415`, des sources archivées et des fixtures partagées. Le script affiche le chemin préparé. Utiliser un cache Go dont les dépendances du Worker sont déjà disponibles.
+Depuis la racine, assembler un répertoire temporaire à partir de la base `3cd305a` déjà présente dans `main`, des sources archivées et des fixtures partagées. Les sources Worker et Shared de cette base sont identiques à celles de `c9b8415`. Le script affiche le chemin préparé. Utiliser un cache Go dont les dépendances du Worker sont déjà disponibles.
 
 ```sh
 replay_dir=$(docs/archive/gemini-2026-11/prepare-replay.sh)

@@ -5,7 +5,7 @@ set -eu
 archive_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_dir=$(git -C "$archive_dir" rev-parse --show-toplevel)
 replay_dir=$(mktemp -d)
-baseline=c9b8415
+baseline=3cd305a969d493c7240cadb8927a78370d8df1be
 
 git -C "$repo_dir" archive --output="$replay_dir/baseline.tar" "$baseline" lambdas/worker lambdas/shared
 tar -xf "$replay_dir/baseline.tar" -C "$replay_dir"

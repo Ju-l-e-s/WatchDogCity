@@ -19,12 +19,11 @@ const fundingFixtures = "corpus/fixtures/funding-review/"
 
 func fundingCandidate(t *testing.T, name string) (*GeminiResult, []byte) {
 	t.Helper()
-	path := "corpus/fixtures/pilot-2026-11/D23-2026_113.pdf"
+	sourceID := "D23-2026_113.pdf"
 	if strings.HasPrefix(name, "D02") {
-		path = fundingFixtures + "D02-2026_120.pdf"
+		sourceID = "D02-2026_120.pdf"
 	}
-	document, err := os.ReadFile(path)
-	require.NoError(t, err)
+	document := readPublicPDFFixture(t, sourceID, "")
 	raw, err := os.ReadFile(fundingFixtures + name + ".json")
 	require.NoError(t, err)
 	r, err := validatePDFExtraction(factCheckResponse(string(raw)), document)

@@ -84,12 +84,6 @@ func (f *fakeDDB) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...fun
 	}
 	return &dynamodb.GetItemOutput{}, nil
 }
-func (f *fakeDDB) Query(_ context.Context, _ *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
-	return &dynamodb.QueryOutput{}, nil
-}
-func (f *fakeDDB) Scan(_ context.Context, _ *dynamodb.ScanInput, _ ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
-	return &dynamodb.ScanOutput{}, nil
-}
 func (f *fakeDDB) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
 	f.mu.Lock()
 	call := len(f.updateInputs)
@@ -326,9 +320,9 @@ func TestParseNewsletterParams_SchemaConformant(t *testing.T) {
   "total_delibs": 84
 }`
 
-	p, err := parseNewsletterParams(fixture)
+	p, err := shared.ParseNewsletterParams(fixture)
 	if err != nil {
-		t.Fatalf("parseNewsletterParams: %v", err)
+		t.Fatalf("ParseNewsletterParams: %v", err)
 	}
 
 	if p.EmailSubject != "Conseil du 14 mai" {
@@ -612,7 +606,6 @@ func TestHandleTest_RejectsUnapprovedAndNonTestEvents(t *testing.T) {
 }
 
 func TestHandle_PreviewAndDraft(t *testing.T) {
-	t.Setenv("AUTO_SEND_ENABLED", "true")
 	for _, tc := range []struct {
 		name      string
 		testEmail string
@@ -790,7 +783,6 @@ func TestHandleDraftOnlyRejectsScheduling(t *testing.T) {
 }
 
 func TestNotifierRejectsLegacySchedulingWithoutNetwork(t *testing.T) {
-	t.Setenv("AUTO_SEND_ENABLED", "true")
 	scheduled := "2026-11-29T10:00:00Z"
 	h := &fakeHTTP{}
 	d := &notifierDeps{httpClient: h, brevoListID: 2}

@@ -1,0 +1,112 @@
+{
+  "email_subject": "L'Essentiel du Conseil",
+  "council_title": "Conseil municipal du 16 novembre 2026",
+  "council_date": "16 novembre 2026",
+  "main_issue": "Le conseil municipal a approuvé la mise à jour des règlements de fonctionnement des trois crèches municipales. Il a également approuvé une participation de la Ville au projet de terrain synthétique du stade André-Moga, sous la forme d’une subvention d’équipement à l’UBB plafonnée à 394 000 €.",
+  "budget_total": "",
+  "has_global_budget": false,
+  "vote_climat": "VOTES NON UNANIMES",
+  "climat_color": "#E11D48",
+  "vote_stats": "5 délib. non unanimes / 2 avec voix contre / 3 avec abstentions / jusqu'à 30 voix contre",
+  "total_delibs_in_council": 12,
+  "tensions": [
+    {
+      "source_id": "D11-2026_129.pdf",
+      "title": "Rejet d'une aide de 5 000 euros aux communes sinistrées de Gironde",
+      "context": "Le conseil municipal a rejeté une proposition d'aide exceptionnelle de 5 000 euros. Cette somme était destinée à l'Association des Maires de Gironde pour soutenir les communes touchées par les incendies de l'été 2026.",
+      "impact": "",
+      "budget": "",
+      "has_budget": false,
+      "vote_details": "30 votes contre"
+    },
+    {
+      "source_id": "D09-2026_127.pdf",
+      "title": "Adoption de la première modification du budget 2026",
+      "context": "Le conseil municipal a adopté une modification du budget 2026. Cette décision ajuste les prévisions de dépenses et de recettes en cours d'année pour les sections de fonctionnement et d'investissement.",
+      "impact": "",
+      "budget": "",
+      "has_budget": false,
+      "vote_details": "9 votes contre"
+    }
+  ],
+  "adopted": [
+    {
+      "source_id": "D04-2026_122.pdf",
+      "tag": "Social",
+      "title": "Mise à jour du règlement des crèches municipales",
+      "context": "Le conseil municipal a approuvé la mise à jour des règlements de fonctionnement des trois crèches municipales. Les nouveaux règlements entreront en vigueur le 1er janvier 2027 et actualisent les conditions d'accueil, de facturation, de santé et de sécurité.",
+      "impact": "Les règles de facturation assouplissent les justificatifs pour certaines absences de courte durée. Les règlements intègrent les obligations vaccinales actualisées, dont celle contre les méningocoques ACWY pour les enfants nés à compter du 1er janvier 2025.",
+      "budget": "",
+      "has_budget": false
+    },
+    {
+      "source_id": "D02-2026_120.pdf",
+      "tag": "Sport",
+      "title": "Participation financière à l'aménagement d'un terrain synthétique au stade André-Moga",
+      "context": "Le conseil municipal a approuvé une participation de la Ville au projet de terrain synthétique du stade André-Moga, sous la forme d’une subvention d’équipement à l’UBB plafonnée à 394 000 €. Les travaux sont estimés à 1,5 million d’euros hors taxes.",
+      "impact": "Le projet prévoit d'améliorer les conditions d'accueil au stade et dans la plaine des sports grâce à l'aménagement d'un terrain synthétique.",
+      "budget": "394 000",
+      "budget_label": "394 000 €",
+      "has_budget": true
+    },
+    {
+      "source_id": "D06-2026_124.pdf",
+      "tag": "Administration",
+      "title": "Création de quatre emplois permanents pour la police et l'éducation",
+      "context": "Le conseil municipal a voté la création de quatre postes permanents à temps complet à compter du 1er décembre 2026. Ces créations visent à renforcer les effectifs de la police municipale et des services d'éducation et de jeunesse.",
+      "impact": "Deux postes de policiers municipaux, un poste de responsable de secteur enfance et un poste d'agent administratif seront ouverts.",
+      "budget": "",
+      "has_budget": false
+    },
+    {
+      "source_id": "D07-2026_125.pdf",
+      "tag": "Administration",
+      "title": "Organisation du recensement de la population 2027",
+      "context": "Le conseil municipal a approuvé le recrutement de sept agents recenseurs vacataires pour l'enquête annuelle de recensement. L'opération se déroulera du 21 janvier au 27 février 2027 en partenariat avec l'INSEE.",
+      "impact": "Sept agents temporaires seront recrutés pour recenser environ 1 438 logements, ainsi que les habitations mobiles et les personnes sans abri.",
+      "budget": "",
+      "has_budget": false
+    },
+    {
+      "source_id": "D01-2026_119.pdf",
+      "tag": "Social",
+      "title": "Adhésion à l'Observatoire des violences sexistes et sexuelles",
+      "context": "La Ville de Bègles a décidé d'adhérer à l'Observatoire des violences sexistes et sexuelles de Nouvelle-Aquitaine (OVSSNA). Cette adhésion vise à renforcer la lutte contre ces violences, avec une cotisation annuelle de 500 euros pour 2027.",
+      "impact": "La ville aura accès à des données locales, des formations et des outils de sensibilisation pour ses agents et élus afin de mieux protéger les victimes.",
+      "budget": "500",
+      "budget_label": "500 €",
+      "has_budget": true
+    }
+  ],
+  "briefs": [
+    {
+      "source_id": "D10-2026_128.pdf",
+      "tag": "Budget",
+      "summary": "Le conseil a actualisé les budgets de plusieurs projets municipaux. Le montant total autorisé pour la construction de l'école Prévert est réduit de 500 000 €, à la suite d'un bilan financier prévisionnel réalisé avant la clôture de l'opération."
+    },
+    {
+      "source_id": "D05-2026_123.pdf",
+      "tag": "Administration",
+      "summary": "Le conseil a approuvé une convention avec la commune de Bouliac pour partager à parts égales les coûts de gestion, de maintenance et d'énergie de l'éclairage public de la passerelle du Pont François Mitterrand."
+    },
+    {
+      "source_id": "D03-2026_121.pdf",
+      "tag": "Culture",
+      "summary": "Le conseil a approuvé le règlement et les tarifs pour l'accueil des marchands forains lors du Carnaval 2027, qui incluent des exigences éco-responsables."
+    },
+    {
+      "source_id": "D08-2026_126.pdf",
+      "tag": "Budget",
+      "summary": "Le conseil a ajouté une nouvelle catégorie comptable, « autre matériel technique », au tableau des amortissements de la ville, avec une durée d'amortissement de 5 ans."
+    },
+    {
+      "source_id": "MOTION-2026_130.pdf",
+      "tag": "Social",
+      "summary": "Le conseil municipal a adopté une motion en hommage à une victime et en soutien aux autres victimes d'un attentat à Trappes, condamnant l'acte et réaffirmant les valeurs républicaines."
+    }
+  ],
+  "next_meeting": "Lundi 14 décembre, à 18h30",
+  "website_url": "https://lobservatoiredebegles.fr",
+  "total_councils": 20,
+  "total_delibs": 12
+}

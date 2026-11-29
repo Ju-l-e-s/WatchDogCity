@@ -30,9 +30,6 @@ var errClaimAlreadyHeld = errors.New("newsletter claim already held")
 
 const brevoBaseURL = "https://api.brevo.com/v3"
 
-// NewsletterParams is a transparent alias for the type that lives in shared.
-// Kept here so package-level tests can reference the type without an explicit
-// shared. prefix — the test file predates the hoist and must not be changed.
 type NewsletterParams = shared.NewsletterParams
 
 // ── Input event ───────────────────────────────────────────────────────────────
@@ -62,35 +59,10 @@ type councilRec struct {
 	NewsletterDraftRequest string `dynamodbav:"newsletter_draft_request,omitempty"`
 }
 
-type deliberationRec struct {
-	ID            string                `dynamodbav:"id"`
-	CouncilID     string                `dynamodbav:"council_id"`
-	Title         string                `dynamodbav:"title"`
-	TopicTag      string                `dynamodbav:"topic_tag"`
-	BudgetImpact  int64                 `dynamodbav:"budget_impact"`
-	BudgetType    string                `dynamodbav:"budget_type"`
-	BudgetNote    string                `dynamodbav:"budget_note"`
-	SourceFacts   *shared.SourceFacts   `dynamodbav:"source_facts"`
-	BudgetChanges []shared.BudgetChange `dynamodbav:"budget_changes"`
-	VotePour      *int                  `dynamodbav:"vote_pour"`
-	VoteContre    *int                  `dynamodbav:"vote_contre"`
-	VoteAbst      *int                  `dynamodbav:"vote_abstention"`
-	Disagreements *string               `dynamodbav:"disagreements"`
-	ClimateImpact string                `dynamodbav:"climate_impact"`
-	IsSubstantial bool                  `dynamodbav:"is_substantial"`
-	Summary       string                `dynamodbav:"summary"`
-	AnalysisData  struct {
-		Impacts  *string `dynamodbav:"impacts"`
-		Decision *string `dynamodbav:"decision"`
-	} `dynamodbav:"analysis_data"`
-}
-
 // ── Interfaces (for testability) ──────────────────────────────────────────────
 
-type dynamoQuerier interface {
+type councilStore interface {
 	GetItem(ctx context.Context, params *dynamodb.GetItemInput, optFns ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
-	Query(ctx context.Context, params *dynamodb.QueryInput, optFns ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
-	Scan(ctx context.Context, params *dynamodb.ScanInput, optFns ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error)
 	UpdateItem(ctx context.Context, params *dynamodb.UpdateItemInput, optFns ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
 }
 
@@ -106,23 +78,17 @@ type httpDoer interface {
 // Lambda can never park the newsletter forever.
 const pendingClaimTTL = 10 * time.Minute
 
-func ptrInt32(i int32) *int32 { return &i }
-
 type notifierDeps struct {
-	ddb                  dynamoQuerier
-	httpClient           httpDoer
-	geminiKey            string
-	geminiModel          string
-	geminiFactCheckModel string
-	brevoKey             string
-	brevoTemplateID      int
-	brevoListID          int
-	testEmail            string
-	releasesTable        string
-	senderEmail          string
-	councilsTable        string
-	deliberationsTable   string
-	now                  func() time.Time // injectable for tests; defaults to time.Now
+	ddb             councilStore
+	httpClient      httpDoer
+	brevoKey        string
+	brevoTemplateID int
+	brevoListID     int
+	testEmail       string
+	releasesTable   string
+	senderEmail     string
+	councilsTable   string
+	now             func() time.Time // injectable for tests; defaults to time.Now
 }
 
 // ── Handler ───────────────────────────────────────────────────────────────────
@@ -454,140 +420,6 @@ func (d *notifierDeps) fetchCouncil(ctx context.Context, councilID string) (*cou
 		return nil, err
 	}
 	return &c, nil
-}
-
-func (d *notifierDeps) fetchDeliberations(ctx context.Context, councilID string) ([]deliberationRec, error) {
-	items, err := shared.PaginateQuery(ctx, d.ddb, &dynamodb.QueryInput{
-		TableName:              aws.String(d.deliberationsTable),
-		IndexName:              aws.String("council_id-index"),
-		KeyConditionExpression: aws.String("council_id = :cid"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":cid": &types.AttributeValueMemberS{Value: councilID},
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	var delibs []deliberationRec
-	if err := attributevalue.UnmarshalListOfMaps(items, &delibs); err != nil {
-		return nil, err
-	}
-	return delibs, nil
-}
-
-func (d *notifierDeps) fetchNextMeeting(ctx context.Context) string {
-	out, err := d.ddb.GetItem(ctx, &dynamodb.GetItemInput{
-		TableName: aws.String(d.councilsTable),
-		Key: map[string]types.AttributeValue{
-			"council_id": &types.AttributeValueMemberS{Value: "metadata#next_council"},
-		},
-	})
-	if err != nil || out.Item == nil {
-		return ""
-	}
-	var meta struct {
-		DateText string `dynamodbav:"date_text"`
-	}
-	if err := attributevalue.UnmarshalMap(out.Item, &meta); err != nil {
-		return ""
-	}
-	return meta.DateText
-}
-
-func (d *notifierDeps) fetchGlobalStats(ctx context.Context) (councils int, delibs int) {
-	if n, err := shared.PaginateScanCount(ctx, d.ddb, &dynamodb.ScanInput{
-		TableName:        aws.String(d.councilsTable),
-		FilterExpression: aws.String("NOT (council_id = :meta)"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":meta": &types.AttributeValueMemberS{Value: "metadata#next_council"},
-		},
-		Select: types.SelectCount,
-	}); err == nil {
-		councils = int(n)
-	}
-
-	if n, err := shared.PaginateScanCount(ctx, d.ddb, &dynamodb.ScanInput{
-		TableName: aws.String(d.deliberationsTable),
-		Select:    types.SelectCount,
-	}); err == nil {
-		delibs = int(n)
-	}
-
-	return councils, delibs
-}
-
-// ── Newsletter generation (thin wrapper — delegates to shared) ─────────────────
-
-// toColdDelibs projects deliberation records into the whitelist struct that
-// the newsletter LLM may see.
-func toColdDelibs(delibs []deliberationRec) []shared.ColdDeliberation {
-	cold := make([]shared.ColdDeliberation, len(delibs))
-	for i, d := range delibs {
-		impactsVal := ""
-		if d.AnalysisData.Impacts != nil {
-			impactsVal = *d.AnalysisData.Impacts
-		}
-
-		decision := ""
-		if d.AnalysisData.Decision != nil {
-			decision = *d.AnalysisData.Decision
-		}
-		cold[i] = shared.ColdDeliberation{
-			ID:              d.ID,
-			Title:           d.Title,
-			TopicTag:        d.TopicTag,
-			BudgetImpact:    d.BudgetImpact,
-			BudgetType:      d.BudgetType,
-			BudgetNote:      d.BudgetNote,
-			BudgetChanges:   d.BudgetChanges,
-			HasVote:         d.VotePour != nil || d.VoteContre != nil || d.VoteAbst != nil,
-			Pour:            d.VotePour,
-			Contre:          d.VoteContre,
-			Abstention:      d.VoteAbst,
-			ClimateImpact:   d.ClimateImpact,
-			IsSubstantial:   d.IsSubstantial || d.BudgetImpact >= 5000,
-			HasDisagreement: d.SourceFacts.HasKind("DISAGREEMENT"),
-			SourceFacts:     d.SourceFacts,
-			Decision:        decision,
-			Summary:         d.Summary,
-			Impacts:         impactsVal,
-		}
-	}
-	return cold
-}
-
-func (d *notifierDeps) generateNewsletterParams(
-	ctx context.Context,
-	council *councilRec,
-	delibs []deliberationRec,
-	nextMeeting string,
-	totalCouncils, totalDelibs int,
-) (*shared.NewsletterParams, error) {
-	cold := toColdDelibs(delibs)
-	params, err := shared.GenerateNewsletterParams(
-		ctx,
-		shared.GeminiDeps{APIKey: d.geminiKey, Model: d.geminiModel, FactCheckModel: d.geminiFactCheckModel},
-		council.Title, council.Date,
-		cold,
-		nextMeeting, totalCouncils, totalDelibs,
-	)
-	if err != nil {
-		if rerr := shared.RecordGeminiError(ctx, d.ddb, d.councilsTable); rerr != nil {
-			log.Printf("warn: record gemini error: %v", rerr)
-		}
-		return nil, fmt.Errorf("gemini generate: %w", err)
-	}
-	if rerr := shared.RecordGeminiSuccess(ctx, d.ddb, d.councilsTable); rerr != nil {
-		log.Printf("warn: record gemini success: %v", rerr)
-	}
-	return params, nil
-}
-
-// parseNewsletterParams is a thin shim kept for backward compatibility with
-// the existing test file (which calls the unexported name directly). All logic
-// lives in shared.ParseNewsletterParams.
-func parseNewsletterParams(raw string) (*NewsletterParams, error) {
-	return shared.ParseNewsletterParams(raw)
 }
 
 // ── Brevo campaign ────────────────────────────────────────────────────────────

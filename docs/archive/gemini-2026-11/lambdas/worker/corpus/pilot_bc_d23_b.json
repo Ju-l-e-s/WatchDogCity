@@ -1,0 +1,213 @@
+{
+  "case": "D23-2026_113.pdf",
+  "pdf_sha256": "b018c3c3e73f1143f2c33862090b1e1171145e5fe97aebcaf47beebe36ce9a3b",
+  "reference_sha256": "bdb67392e891e5499b870ea098f21168ff1ae62bc4511fc10fbe982d3472889a",
+  "candidate": {
+    "acronyms": {},
+    "analysis_data": {
+      "contexte": "Dans le cadre de l'actualisation du règlement d'intervention métropolitain « 1 million d'arbres », la Ville de Bègles a sollicité une aide financière pour des opérations de végétalisation et de renaturation menées sur son territoire.",
+      "decision": "Approbation de la convention de financement avec Bordeaux Métropole attribuant une subvention d'investissement de 23 792 € à la Ville de Bègles.",
+      "impacts": "Plantation de 495 arbres répartis entre le parc des Sœurs de la Charité et la cour de l'école maternelle La Ferrade.",
+      "points_debattus": null
+    },
+    "budget_breakdown": [],
+    "budget_changes": [],
+    "budget_impact": 23792,
+    "budget_note": "Subvention : 23 792 € forfaitaire sur dépenses éligibles (prévu).",
+    "budget_type": "RECETTE",
+    "climate_impact": "positif",
+    "critical_facts": [
+      {
+        "id": "fact_decision_convention",
+        "kind": "DECISION",
+        "audience": "BRIEF",
+        "label": "Approbation des termes de la convention de financement avec Bordeaux Métropole pour le programme 1 million d'arbres",
+        "status": "ADOPTE",
+        "evidence": {
+          "page": 2,
+          "excerpt": "Article 1 : D’approuver les termes de la convention de financement proposée par Bordeaux Métropole."
+        }
+      },
+      {
+        "id": "fact_subvention_montant",
+        "kind": "FINANCE",
+        "audience": "BRIEF",
+        "label": "Subvention d'investissement accordée par Bordeaux Métropole",
+        "status": "PREVU",
+        "evidence": {
+          "page": 2,
+          "excerpt": "Cette demande a abouti à l’établissement d’une convention financière qu’il convient de valider par délibération du Conseil municipal pour un montant de subvention de 23 792 €."
+        },
+        "money": {
+          "cents": 2379200,
+          "category": "SUBVENTION",
+          "role": "TOTAL",
+          "basis": "forfaitaire sur dépenses éligibles"
+        }
+      },
+      {
+        "id": "fact_depenses_eligibles",
+        "kind": "FINANCE",
+        "audience": "ARTICLE",
+        "label": "Montant des dépenses éligibles retenues",
+        "status": "CONSTATE",
+        "evidence": {
+          "page": 5,
+          "excerpt": "pour un montant de dépenses éligibles de 47 582,18 € HT"
+        },
+        "money": {
+          "cents": 4758218,
+          "category": "COUT_ELIGIBLE",
+          "role": "TOTAL",
+          "basis": "HT"
+        }
+      },
+      {
+        "id": "fact_nb_arbres",
+        "kind": "EXECUTION",
+        "audience": "BRIEF",
+        "label": "Nombre d'arbres plantés dans le cadre des deux projets",
+        "status": "REALISE",
+        "evidence": {
+          "page": 5,
+          "excerpt": "Un total de 495 arbres est planté sur ces deux projets."
+        }
+      },
+      {
+        "id": "fact_vote",
+        "kind": "VOTE",
+        "audience": "SITE",
+        "label": "Vote du conseil",
+        "status": "ADOPTE",
+        "evidence": {
+          "page": 3,
+          "excerpt": "VOTANTS : 39 VOIX Pour 39 ADOPTÉE À L’UNANIMITÉ"
+        },
+        "vote": {
+          "for": 39,
+          "against": 0,
+          "abstain": 0
+        }
+      }
+    ],
+    "disagreements": "Aucun désaccord, procédure standard.",
+    "is_substantial": false,
+    "key_points": [
+      "Attribution d'une subvention métropolitaine de 23 792 € pour des dépenses éligibles de 47 582,18 € HT.",
+      "Opérations portant sur l'aménagement paysager du parc des Sœurs de la Charité et de la cour de l'école maternelle La Ferrade.",
+      "Plantation d'un total de 495 arbres sur les deux sites.",
+      "Adoption de la délibération à l'unanimité des votants."
+    ],
+    "summary": "Le conseil municipal de Bègles a approuvé la convention financière avec Bordeaux Métropole pour obtenir une subvention de 23 792 € dans le cadre du programme « 1 million d'arbres ». Cette aide contribue au financement des plantations réalisées au parc des Sœurs de la Charité et dans la cour de l'école maternelle La Ferrade, totalisant 495 arbres plantés.",
+    "title": "Subvention métropolitaine pour les plantations au parc des Sœurs de la Charité et à l'école La Ferrade",
+    "topic_tag": "Environnement",
+    "vote": {
+      "has_vote": true,
+      "pour": 39,
+      "contre": 0,
+      "abstention": 0
+    }
+  },
+  "review": {
+    "checked_fields": [
+      "title",
+      "summary",
+      "topic_tag",
+      "is_substantial",
+      "acronyms",
+      "analysis_data",
+      "budget_impact",
+      "budget_type",
+      "budget_note",
+      "budget_breakdown",
+      "budget_changes",
+      "climate_impact",
+      "key_points",
+      "vote",
+      "disagreements",
+      "critical_facts"
+    ],
+    "coverage": [
+      {
+        "fact_id": "fact_decision_convention",
+        "status": "CONFIRMED",
+        "page": 2
+      },
+      {
+        "fact_id": "fact_subvention_montant",
+        "status": "CONFIRMED",
+        "page": 2
+      },
+      {
+        "fact_id": "fact_depenses_eligibles",
+        "status": "CONFIRMED",
+        "page": 5
+      },
+      {
+        "fact_id": "fact_nb_arbres",
+        "status": "CONFIRMED",
+        "page": 5
+      },
+      {
+        "fact_id": "fact_vote",
+        "status": "CONFIRMED",
+        "page": 3
+      }
+    ],
+    "findings": [],
+    "financial_checks": [
+      {
+        "field": "analysis_data.decision",
+        "status": "SUPPORTED",
+        "evidence": [
+          {
+            "page": 2,
+            "excerpt": "Cette demande a abouti à l’établissement d’une convention financière qu’il convient de valider par délibération du Conseil municipal pour un montant de subvention de 23 792 €."
+          },
+          {
+            "page": 2,
+            "excerpt": "Article 1 : D’approuver les termes de la convention de financement proposée par Bordeaux Métropole."
+          }
+        ]
+      },
+      {
+        "field": "budget_note",
+        "status": "SUPPORTED",
+        "evidence": [
+          {
+            "page": 2,
+            "excerpt": "Cette demande a abouti à l’établissement d’une convention financière qu’il convient de valider par délibération du Conseil municipal pour un montant de subvention de 23 792 €."
+          },
+          {
+            "page": 5,
+            "excerpt": "Bordeaux Métropole s’engage à octroyer à la commune une subvention de 23 792 € (pour un montant de dépenses éligibles de 47 582,18 € HT)."
+          }
+        ]
+      },
+      {
+        "field": "key_points[0]",
+        "status": "SUPPORTED",
+        "evidence": [
+          {
+            "page": 5,
+            "excerpt": "Bordeaux Métropole s’engage à octroyer à la commune une subvention de 23 792 € (pour un montant de dépenses éligibles de 47 582,18 € HT)."
+          }
+        ]
+      },
+      {
+        "field": "summary",
+        "status": "SUPPORTED",
+        "evidence": [
+          {
+            "page": 2,
+            "excerpt": "Cette demande a abouti à l’établissement d’une convention financière qu’il convient de valider par délibération du Conseil municipal pour un montant de subvention de 23 792 €."
+          },
+          {
+            "page": 5,
+            "excerpt": "Un total de 495 arbres est planté sur ces deux projets."
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -32,7 +32,7 @@ Une brève avec une décision et des faits obligatoires revus est composée à p
 ## Corpus et essais hors ligne
 
 - Les [22 annotations figées](../../../../lambdas/worker/corpus/pilot_2026-11.json) décrivent les faits, leurs pages et la règle de notation Prévert.
-- Les [quatre fichiers originaux](../../../../lambdas/worker/corpus/fixtures/pilot-2026-11/) permettent des essais reproductibles sans téléchargement. Le test Worker vérifie les empreintes du corpus.
+- Les [URL et empreintes des quatre PDF sources](../../../../lambdas/worker/corpus/pilot_2026-11.json) identifient les entrées historiques. Le rejeu exact vérifie les originaux fournis hors dépôt. Les tests ordinaires utilisent les fixtures synthétiques du Worker.
 - Le [rapport de référence](../../../../lambdas/worker/corpus/pilot_2026-11_baseline.json) conserve les sorties, les entrées isolées de la newsletter, les versions renvoyées et les mesures du premier pilote. Ses réponses servent à mesurer les écarts et ne sont jamais utilisées comme vérité factuelle.
 - Le [rejeu du deuxième pilote](../../../../lambdas/worker/corpus/pilot_2026-11_second.json) conserve les textes des douze réponses, dont la réponse tronquée de D23, les métadonnées de consommation et la brève D10 assemblée. Les textes et sorties sont des observations, distinctes du corpus annoté.
 - Les tests Go rejouent les défauts observés et des candidats de contrôle au moyen de réponses simulées. Ils vérifient le contrat, les décisions déterministes et la transmission aux formats publics. Ils ne mesurent pas la capacité du modèle réel à relever une erreur ou une omission.

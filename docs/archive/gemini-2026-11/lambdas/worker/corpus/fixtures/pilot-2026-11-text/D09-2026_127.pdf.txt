@@ -1,0 +1,230 @@
+=== Page physique 1 ===
+
+REPUBLIQUE FRANÇAISE Accusé de réception – Ministère de l'Intérieur
+_____ 033-213300395-20261116-9727-BF-1-1
+Département de la Gironde Accusé certifié exécutoire
+_____ Réception par le préfet : 17/11/2026
+Ville de Bègles Date de mise en ligne : 18 novembre 2026
+_____
+
+
+Registre des Délibérations du Conseil Municipal
+
+DE LA VILLE DE BÈGLES
+_______
+
+SÉANCE DU 16 novembre 2026
+_______
+
+DÉLIBÉRATION N°2026_127
+
+OBJET : DÉCISION MODIFICATIVE N°1 DU BUDGET 2026
+
+L'an deux mille vingt six et le 16 novembre, le Conseil municipal de la Ville de
+Bègles s'est réuni Salle du conseil sous la présidence de Monsieur Christian BA-
+GATE, Maire de Bègles, en suite de la convocation adressée le 10 novembre 2026.
+
+Étaient présents : M. Christian BAGATE, Mme Isabelle BERRIÉ, M. Mohammed
+MICHRAFY, Mme Cécile MAFFRE CORDON, M. Christophe DUMONTIER, Mme
+Carole LAGRILLÈRE, M. Quentin BELAUBRE, Mme Aïcha SANGARÉ, M. Éric
+TRÉVISE, Mme Bérengère BRUN, M. Fabrice DELAVOYE, M. Arthur CHOLLON,
+M. Alain NAU, M. Patrick LAFON, Mme Catherine PARNAUT, M. Règis
+CHOFFAT, Mme Céline LOPEZ, Mme Caroll FONS, M. Maurice JULIEN, Mme
+Caroline AGUILA, Mme Malika STIBI, Mme Charlotte AMAR DUPART, Mme
+Virginie MOURATO, Mme Amélie PIERSON, M. Florian MINJOT, Mme Laure-
+Anne BESSAGNET, M. Jonathan MOTHE, M. Ali LAZREK, M. Paul-Armand
+FRÉZOULS, Mme Edwige LUCBERNET, Mme Marie-Laure PIROTH, Mme Marie
+JANVIER, M. Julien LEFEBVRE, M. Vincent BOIVINET, M. Clément ROSSIGNOL
+PUECH.
+
+S'étaient fait excuser et avaient donné délégation :
+Mme Cécile BÉZIAT LAURAY donne procuration à M. Fabrice DELAVOYE, Mme
+Aurélie BOUSQUET donne procuration à Mme Marie-Laure PIROTH, M. Rémi
+JOUSSIAUME donne procuration à Mme Marie JANVIER, M. Pierre OUALLET
+donne procuration à M. Clément ROSSIGNOL PUECH.
+
+Secrétaire de la séance : Mme Cécile MAFFRE CORDON
+
+
+
+
+
+1
+
+=== Page physique 2 ===
+
+Monsieur Mohammed MICHRAFY expose :
+
+Les décisions modificatives (DM) ont pour but d'ajuster, tout au long de l'année, des
+prévisions du budget primitif, soit pour intégrer des dépenses ou des ressources
+nouvelles.
+
+Considérant les prévisions inscrites tant en recettes qu’en dépenses au budget
+primitif adopté le 18 décembre 2025 puis au budget supplémentaire adopté le 22 juin
+2026, les impératifs comptables, juridiques économiques et sociaux difficiles à
+prévoir dans leurs conséquences financières, Il y a lieu de procéder à certains
+ajustements budgétaires
+
+Ceci étant exposé, il vous est demandé, Mesdames, Messieurs, de bien vouloir,
+si tel est votre avis, adopter les termes de la délibération suivante :
+
+Le Conseil municipal,
+
+ENTENDU le rapport de présentation
+
+VU l’article L.612-11 du Code général des collectivités territoriales,
+
+VU l’instruction Budgétaire et Comptable M57 applicable au 1er janvier 2026
+
+VU la délibération 2025_103 en date du 18 décembre 2025 portant adoption du
+Budget Primitif 2026
+
+VU la délibération 2026_082 en date du 22 juin 2026 portant adoption du Budget
+Supplémentaire 2026.
+
+CONSIDÉRANT qu’à cette période de l’exercice, et après avoir pris connaissance
+des prévisions et des dépenses de la décision modificative N°1 jointe en annexe,
+dans le document budgétaire diffusé aux membres du conseil, il est nécessaire de
+procéder aux ajustements budgétaires exposés
+
+CONSIDÉRANT la présentation faite et le projet de décision modificative joint en
+annexe ainsi que les tableaux d’équilibre suivants :
+
+
+
+
+
+2
+
+=== Page physique 3 ===
+
+Equilibre du budget : DM1 2026
+
+Investissement
+
+Tableau 1 — lignes Lxx, colonnes dans l’ordre de gauche à droite
+
+L01 |  | Chap. | Libellé chapitre | Total DM1
+L02 |  | 041 | Opérations patrimoniales | 4 393,74
+L03 | Dépenses d'ordre | 040 | Opérations d'ordre de transfert entre sections | 0,00
+L04 |  | Dépenses d'ordre | [fusion] | 4 393,74
+L05 |  | 020 | Dépenses imprévues | 0,00
+L06 |  | 13 | Subventions d'investissement | 0,00
+L07 |  | 16 | Emprunts et dettes assimilées | 0,00
+L08 |  | 20 | Immobilisations incorporelles | 400 000,00
+L09 |  | 204 | Subventions d'équipement versées | 192 150,00
+L10 |  | 21 | Immobilisations corporelles | 0,00
+L11 |  | 23 | Immobilisations en cours | -1 699 094,16
+L12 |  | 26 | Participations et créances rattachées à des participations | 0,00
+L13 |  | 27 | Autres immobilisations financières | 0,00
+L14 |  | 001 | Solde d'exécution de la section d'investissement reporté | 0,00
+L15 | Dépenses réelles | 4541102 | Péril 8 rue neuves | 0,00
+L16 |  | 4541103 | Insalubrité publique - Rue Denis Papin | 0,00
+L17 |  | 4541105 | Travaux d'office effectués pour compte de tiers 86 Rue Marcel Sembat BEGLES | 0,00
+L18 |  | 4541107 | Péril imminent Bègles 2023 | 0,00
+L19 | [fusion] | 4541109 | Peril rue Neuve | 0,00
+L20 | [fusion] | 4541110 | 2022 Péril 63 cours Victor Hugo | 0,00
+L21 | [fusion] | 4541111 | 2022 - Péril imminent Bègles Immeuble 48 cours Victor Hugo | 0,00
+L22 | [fusion] | 4541119 | Travaux d'office Bègles DEP _ _ | 0,00
+L23 | [fusion] | 4541202 | Péril 8 rue neuves | 0,00
+L24 |  | Dépenses réelles | [fusion] | -1 106 944,16
+L25 | Total Dépenses d'investissement | [fusion] | [fusion] | -1 102 550,42
+L26 | Recettes d'ordre | 021 | Virement de la section de fonctionnement | 410 000,00
+L27 | [fusion] | 041 | Opérations patrimoniales | 4 393,74
+L28 | [fusion] | 040 | Opérations d'ordre de transfert entre sections | 0,00
+L29 |  | Recettes d'ordre | [fusion] | 414 393,74
+L30 | Recettes réelles | 024 | Produits des cessions d'immobilisations | -585 000,00
+L31 | [fusion] | 10 | Dotations, fonds divers et réserves | 0,00
+L32 | [fusion] | 13 | Subventions d'investissement | 233 055,84
+L33 | [fusion] | 16 | Emprunts et dettes assimilées | -1 165 000,00
+L34 | [fusion] | 204 | Subventions d'équipement versées | 0,00
+L35 | [fusion] | 21 | Immobilisations corporelles | 0,00
+L36 | [fusion] | 23 | Immobilisations en cours | 0,00
+L37 | [fusion] | 27 | Autres immobilisations financières | 0,00
+L38 | [fusion] | 001 | Solde d'exécution de la section d'investissement reporté | 0,00
+L39 | [fusion] | 4541202 | Péril 8 rue neuves | 0,00
+L40 | [fusion] | 4541203 | Insalubrité publique - Rue Denis Papin | 0,00
+L41 | [fusion] | 4541205 | Péril ancien Bègles - 84 rue Marcel Sembat - Mme ATienza | 0,00
+L42 | [fusion] | 4541207 | Péril imminent Bègles 2023 | 0,00
+L43 | [fusion] | 4541209 | Peril rue Neuve | 0,00
+L44 | [fusion] | 4541210 | 2022 Péril 63 cours Victor Hugo | 0,00
+L45 | [fusion] | 4541211 | 2022 - Péril imminent Bègles Immeuble 48 cours Victor Hugo | 0,00
+L46 | [fusion] | 4541219 | Travaux d'office Bègles REC _ _ | 0,00
+L47 |  | Recettes réelles | [fusion] | -1 516 944,16
+L48 | Total Recettes d'investissement | [fusion] | [fusion] | -1 102 550,42
+[Certains libellés de cellules sont mal découpés : L14 C1, L22 C3, L46 C3.]
+
+3
+
+=== Page physique 4 ===
+
+Fonctionnement
+
+Tableau 1 — lignes Lxx, colonnes dans l’ordre de gauche à droite
+
+L01 |  | Chap. | Libellé chapitre | Total
+L02 |  | 023 | Virement à la section d'investissement | 410 000,00
+L03 | Dépenses d'ordre | 042 | Opérations d'ordre de transfert entre sections | 0,00
+L04 |  | Dépenses d'ordre | [fusion] | 410 000,00
+L05 |  | 022 | Dépenses imprévues | 0,00
+L06 |  | 65 | Autres charges de gestion courante | 3 887,11
+L07 |  | 66 | Charges financières | 9 052,64
+L08 |  | 67 | Charges spécifiques | -1 955,69
+L09 | Dépenses réelles | 68 | Dotations aux provisions et dépréciations | 41 661,00
+L10 | [fusion] | 011 | Charges à caractère général | 130 600,00
+L11 | [fusion] | 012 | Charges de personnel et frais assimilés | -330 000,00
+L12 | [fusion] | 014 | Atténuations de produits | -29 881,00
+L13 |  | Dépenses réelles | [fusion] | -176 635,94
+L14 | Total Dépenses de fonctionnement | [fusion] | [fusion] | 233 364,06
+L15 | Recettes d'ordre | 042 | Opérations d'ordre de transfert entre sections | 0,00
+L16 |  | Recettes d'ordre | [fusion] | 0,00
+L17 | Recettes réelles | 70 | Produits des services, du domaine et ventes diverses | 80 007,00
+L18 | [fusion] | 73 | Impôts et taxes | 0,00
+L19 | [fusion] | 731 | Fiscalité locale | 0,00
+L20 | [fusion] | 74 | Dotations et participations | 11 241,75
+L21 | [fusion] | 75 | Autres produits de gestion courante | 142 115,31
+L22 | [fusion] | 76 | Produits financiers | 0,00
+L23 | [fusion] | 77 | Produits spécifiques | 0,00
+L24 | [fusion] | 78 | Reprises sur amortissements, dépréciations et provisions | 0,00
+L25 | [fusion] | 002 | Résultat de fonctionnement reporté | 0,00
+L26 | [fusion] | 013 | Atténuations de charges | 0,00
+L27 | [fusion] | 042 | Opérations d'ordre de transfert entre sections | 0,00
+L28 |  | Recettes réelles | [fusion] | 233 364,06
+L29 | Total Recettes de fonctionnement | [fusion] | [fusion] | 233 364,06
+[Certains libellés de cellules sont mal découpés : L16 C1.]
+
+DÉCIDE
+
+Article 1 : D’adopter la décision modificative N°1 de l’exercice 2026 chapitre par
+chapitre, en fonctionnement et en investissement, selon les montants présentés.
+
+Article 2 : D’autoriser Monsieur le Maire, ou son représentant, à accomplir toutes
+formalités afférentes à cette délibération.
+
+
+
+
+
+4
+
+=== Page physique 5 ===
+
+Tableau 1 — lignes Lxx, colonnes dans l’ordre de gauche à droite
+
+L01 | VOTANTS : 39 | [fusion] | VOIX
+L02 | Pour | 30 |
+L03 | Contre | 9 | Mme Edwige LUCBERNET, Mme Marie-Laure PIROTH, Mme Marie JANVIER, M. Julien LEFEBVRE, M. Vincent BOIVINET, Mme Aurélie BOUSQUET, M. Rémi JOUSSIAUME, M. Pierre OUALLET, M. Clément ROSSIGNOL PUECH
+
+ADOPTÉE À LA MAJORITÉ
+
+Fait et délibéré le 16 novembre 2026
+
+LE/LA SECRÉTAIRE DE SÉANCE, POUR EXTRAIT CONFORME,
+LE MAIRE,
+Mme Cécile MAFFRE CORDON Christian BAGATE
+
+
+
+
+
+5

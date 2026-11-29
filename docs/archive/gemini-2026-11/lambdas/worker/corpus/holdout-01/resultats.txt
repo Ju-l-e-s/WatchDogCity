@@ -1,0 +1,19 @@
+=== RUN   TestHoldoutAuditOnly
+    probe_holdout_test.go:49: H01.txt pages=2 regions=4 tableaux=0 repères_image=2 éléments=0 ambiguïtés=[] verdict_table_si_silence=<nil>
+    probe_holdout_test.go:93: heldout H01 omission=false décision=<nil> sans contrôle des cellules=<nil>
+    probe_holdout_test.go:93: heldout H01 omission=true décision=<nil> sans contrôle des cellules=<nil>
+    probe_holdout_test.go:49: H02.txt pages=2 regions=6 tableaux=0 repères_image=2 éléments=0 ambiguïtés=[] verdict_table_si_silence=<nil>
+    probe_holdout_test.go:49: H03.txt pages=2 regions=8 tableaux=3 repères_image=0 éléments=0 ambiguïtés=[] verdict_table_si_silence=<nil>
+    probe_holdout_test.go:49: H04.txt pages=11 regions=24 tableaux=0 repères_image=4 éléments=0 ambiguïtés=[] verdict_table_si_silence=<nil>
+    probe_holdout_test.go:49: H05.txt pages=2 regions=6 tableaux=0 repères_image=2 éléments=0 ambiguïtés=[] verdict_table_si_silence=<nil>
+    probe_holdout_test.go:49: H06.txt pages=2 regions=4 tableaux=0 repères_image=2 éléments=0 ambiguïtés=[] verdict_table_si_silence=<nil>
+    probe_holdout_test.go:45: H07.txt 3  | C2 Tarification 2027 [€] ; L3 Superficie ≤ 50 m² ; L4 Superficie > 50 m² ; L6 Superficie ≤ 50 m² ; L7 Superficie > 50 m² | association incertaine (L9 C2)
+    probe_holdout_test.go:45: H07.txt 4  | C2 19,20 € ; L2 12m² < Superficie ≤ 50 m² ; L3 Superficie > 50 m²
+    probe_holdout_test.go:49: H07.txt pages=4 regions=14 tableaux=3 repères_image=0 éléments=6 ambiguïtés=[p3 L9 C2] verdict_table_si_silence=fact-check requires source review: ambiguous table p3 L9 C2
+    probe_holdout_test.go:93: heldout H07 omission=false décision=fact-check requires source review: ambiguous table p3 L9 C2 sans contrôle des cellules=<nil>
+    probe_holdout_test.go:93: heldout H07 omission=true décision=fact-check requires source review: ambiguous table p3 L9 C2 sans contrôle des cellules=<nil>
+    probe_holdout_test.go:136: joint D10-2026_128.pdf candidates=9 decision=fact-check requires source review: table p4 L15 C9 (TOTAL / Réajustement Répartition des CP 2026_DM1) lacks a compatible fact
+    probe_holdout_test.go:136: joint D09-2026_127.pdf candidates=6 decision=<nil>
+--- PASS: TestHoldoutAuditOnly (0.03s)
+PASS
+ok  	github.com/watchdog/worker	0.623s

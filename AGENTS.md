@@ -11,5 +11,5 @@ Points de départ selon la tâche. Commencer par un contrôle ciblé et élargir
 
 - **Go** — Partir du module concerné sous `lambdas/` ou `scripts/`. Pour `lambdas/shared`, inclure les consommateurs concernés dans les vérifications.
 - **Frontend** — Partir de `frontend/`. Modifier `input.css` pour les styles et régénérer `style.css` avec le build.
-- **CDK** — Partir de `cdk/watchdog_stack.py` et `cdk/cities/begles.json`. Les documents historiques de `docs/` peuvent dater.
+- **CDK** — Partir de `cdk/watchdog_stack.py`. `cdk/cities/begles.json` fournit le bucket existant. Les essais historiques sont sous `docs/archive/`.
 - **Newsletter** — `lambdas/validator/` pour la QC, `lambdas/shared/newsletter.go` pour le contenu, `lambdas/notifier/` pour Brevo. Voir [le pipeline](ARCHITECTURE.md), [les modes](README.md#tester-la-newsletter-reçue) et [l'aperçu hors ligne](README.md#aperçu-newsletter-hors-ligne). Réserver `go run . article` et `go run . newsletter` dans `scripts/localtest` aux essais réels de Gemini.

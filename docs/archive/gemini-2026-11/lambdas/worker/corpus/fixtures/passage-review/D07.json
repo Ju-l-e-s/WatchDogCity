@@ -1,0 +1,191 @@
+{
+  "acronyms": null,
+  "analysis_data": {
+    "contexte": null,
+    "decision": "Le conseil décide de recruter sept agents vacataires pour le recensement.",
+    "impacts": "Néant",
+    "points_debattus": null
+  },
+  "budget_breakdown": null,
+  "budget_changes": null,
+  "budget_impact": 0,
+  "budget_note": "",
+  "budget_type": "AUCUN",
+  "climate_impact": "neutre",
+  "critical_facts": [
+    {
+      "id": "D07-vote",
+      "kind": "VOTE",
+      "audience": "SITE",
+      "label": "Vote du conseil",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "VOTANTS : 38 | Pour 38",
+        "cell": "VOTANTS / VOIX"
+      },
+      "vote": {
+        "for": 38,
+        "against": 0,
+        "abstain": 0
+      }
+    },
+    {
+      "id": "D07-recrutement-acte",
+      "kind": "DECISION",
+      "audience": "BRIEF",
+      "label": "Le conseil décide de recruter sept agents vacataires pour le recensement",
+      "status": "ADOPTE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "De recruter 7 agents vacataires du 21 janvier 2027 au 27 février 2027"
+      }
+    },
+    {
+      "id": "D07-general",
+      "kind": "DATE",
+      "audience": "SITE",
+      "label": "Le recensement général se déroule du 21 janvier au 27 février 2027",
+      "status": "PREVU",
+      "evidence": {
+        "page": 3,
+        "excerpt": "De recruter 7 agents vacataires du 21 janvier 2027 au 27 février 2027"
+      }
+    },
+    {
+      "id": "D07-hmsa",
+      "kind": "DATE",
+      "audience": "SITE",
+      "label": "Les habitations mobiles et les personnes sans abri sont recensées les 21 et 22 janvier 2027",
+      "status": "PREVU",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Recensement des Habitations mobiles et personnes sans abri (HMSA) le 21 et 22 janvier 2027"
+      }
+    },
+    {
+      "id": "D07-public",
+      "kind": "CIVIC_SCOPE",
+      "audience": "SITE",
+      "label": "Le recensement inclut les habitations mobiles et les personnes sans abri",
+      "status": "PREVU",
+      "evidence": {
+        "page": 2,
+        "excerpt": "du recensement des habitations mobiles et personnes sans abri"
+      }
+    },
+    {
+      "id": "D07-logement",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Rémunération prévue",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Feuille de logement : 2,07 € / feuille remplie"
+      },
+      "money": {
+        "cents": 207,
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par formulaire logement",
+        "period": "2027"
+      }
+    },
+    {
+      "id": "D07-famille",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Rémunération prévue",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Enquête famille : 2,00€ / par enquête remplie"
+      },
+      "money": {
+        "cents": 200,
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par enquête famille",
+        "period": "2027"
+      }
+    },
+    {
+      "id": "D07-individuel",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Rémunération prévue",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Bulletin individuel : 3,11 € / bulletin rempli"
+      },
+      "money": {
+        "cents": 311,
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par formulaire individuel",
+        "period": "2027"
+      }
+    },
+    {
+      "id": "D07-formation",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Rémunération prévue",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Formations/Repérage : 75 € pour les formations et la tournée de repérage"
+      },
+      "money": {
+        "cents": 7500,
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "pour la formation et le repérage",
+        "period": "2027"
+      }
+    },
+    {
+      "id": "D07-transport",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Rémunération prévue",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Forfait déplacement : 35 € pour toute la période de recensement"
+      },
+      "money": {
+        "cents": 3500,
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "pour les transports sur la période",
+        "period": "2027"
+      }
+    },
+    {
+      "id": "cout-variable",
+      "kind": "OTHER",
+      "audience": "SITE",
+      "label": "Le coût total dépend du travail effectué. La délibération fixe des tarifs sans chiffrer de dépense globale.",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "difficile de quantifier à l’avance et qui sera rémunéré après service fait"
+      }
+    }
+  ],
+  "disagreements": null,
+  "is_substantial": false,
+  "key_points": null,
+  "summary": "Le conseil décide de recruter sept agents vacataires pour le recensement.",
+  "title": "Recrutement pour le recensement",
+  "topic_tag": "Administration",
+  "vote": {
+    "has_vote": true,
+    "pour": 38,
+    "contre": 0,
+    "abstention": 0
+  }
+}

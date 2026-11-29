@@ -1,0 +1,160 @@
+{
+  "acronyms": null,
+  "analysis_data": {
+    "contexte": null,
+    "decision": "Le conseil approuve la révision des autorisations de programme et crédits de paiement pour 2026.",
+    "impacts": "Néant",
+    "points_debattus": null
+  },
+  "budget_breakdown": null,
+  "budget_changes": null,
+  "budget_impact": 0,
+  "budget_note": "",
+  "budget_type": "AUCUN",
+  "climate_impact": "neutre",
+  "critical_facts": [
+    {
+      "id": "D10-vote",
+      "kind": "VOTE",
+      "audience": "BRIEF",
+      "label": "Vote du conseil",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "VOTANTS : 39 | Pour 30 | Abstentions 9",
+        "cell": "VOTANTS / VOIX"
+      },
+      "vote": {
+        "for": 30,
+        "against": 0,
+        "abstain": 9
+      }
+    },
+    {
+      "id": "D10-decision",
+      "kind": "DATE",
+      "audience": "SITE",
+      "label": "Exercice 2026",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "ANNEXE A LA DELIBERATION RELATIVE AUX AUTORISATIONS DE PROGRAMME ET CREDITS DE PAIEMENT - EXERCICE 2026"
+      }
+    },
+    {
+      "id": "D10-decision-acte",
+      "kind": "DECISION",
+      "audience": "BRIEF",
+      "label": "Le conseil approuve la révision des autorisations de programme et crédits de paiement pour 2026",
+      "status": "ADOPTE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "le bilan de l’actualisation et la révision des autorisations de programme et des crédits de paiement"
+      }
+    },
+    {
+      "id": "D10-ap-prevert",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Enveloppe du groupe scolaire Prévert",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "du groupe scolaire Prévert de moins 500 000 Euros"
+      },
+      "money": {
+        "cents": -50000000,
+        "category": "AP",
+        "role": "COMPOSANTE",
+        "period": "2026"
+      }
+    },
+    {
+      "id": "D10-cp-prevert",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Variation des crédits Prévert telle qu’imprimée",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "23-01 Création Groupe scolaire Prevert | - 200,000 €",
+        "cell": "23-01 Création Groupe scolaire Prevert / Réajustement Répartition des CP 2026_DM1"
+      },
+      "money": {
+        "cents": -20000000,
+        "category": "CP",
+        "role": "COMPOSANTE",
+        "period": "2026"
+      }
+    },
+    {
+      "id": "D10-cp-complexe",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Variation des crédits du complexe sportif",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "25-01 Création d'un Complexe Sportif Polyvalent | - 1,000,000 €",
+        "cell": "25-01 Création d'un Complexe Sportif Polyvalent / Réajustement Répartition des CP 2026_DM1"
+      },
+      "money": {
+        "cents": -100000000,
+        "category": "CP",
+        "role": "COMPOSANTE",
+        "period": "2026"
+      }
+    },
+    {
+      "id": "D10-cp-total",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Total imprimé de la variation des crédits",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "TOTAL | -1,200,000 €",
+        "cell": "TOTAL / Réajustement Répartition des CP 2026_DM1"
+      },
+      "money": {
+        "cents": -120000000,
+        "category": "CP",
+        "role": "TOTAL",
+        "period": "2026",
+        "total_of": [
+          "D10-cp-prevert",
+          "D10-cp-complexe"
+        ]
+      }
+    },
+    {
+      "id": "D10-cp-prevert-columns",
+      "kind": "DISCREPANCY",
+      "audience": "SITE",
+      "label": "Pour Prévert, l’écart de −700 000 € entre les colonnes avant et après diffère de l’ajustement imprimé de −200 000 €",
+      "status": "INCERTAIN",
+      "evidence": {
+        "page": 4,
+        "excerpt": "23-01 Création Groupe scolaire Prevert | 7,179,457.12 | - 200,000 € | 6,479,457.12 €",
+        "cell": "23-01 Création Groupe scolaire Prevert / CP ouvert 2026 (BP + BS) / Réajustement Répartition des CP 2026_DM1 / CP ouvert 2026 (BP + BS+ DM1)"
+      },
+      "comparison": {
+        "before_cents": 717945712,
+        "after_cents": 647945712,
+        "printed_delta_cents": -20000000
+      }
+    }
+  ],
+  "disagreements": null,
+  "is_substantial": false,
+  "key_points": null,
+  "summary": "Le conseil approuve la révision des autorisations de programme et crédits de paiement pour 2026.",
+  "title": "Révision des crédits 2026",
+  "topic_tag": "Administration",
+  "vote": {
+    "has_vote": true,
+    "pour": 30,
+    "contre": 0,
+    "abstention": 9
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "documents": {
+    "D07-2026_125.pdf": {
+      "pages": 3,
+      "pdf_sha256": "c9c6048b39bc17e9f9814db26dff7535d9d03b70397f79665f1b3c735acd44b2",
+      "text_bytes": 6309,
+      "text_sha256": "936d464ce8881576720ea896075002b45312d69a27a41fc1a3069074b0bf09db"
+    },
+    "D09-2026_127.pdf": {
+      "pages": 5,
+      "pdf_sha256": "f47b62183f9a7b1fbd5c399da077a8c413c45c8d12ccf282215e4944a8ff44d0",
+      "text_bytes": 9819,
+      "text_sha256": "4519e81d7d227e19a0a1022637195e7b356856415005a8501b179695071be6a4"
+    },
+    "D10-2026_128.pdf": {
+      "pages": 4,
+      "pdf_sha256": "c83796108e73a8366f53542a4cb6e855b679b6a5ae57f14cb33ae10ccb1dc985",
+      "text_bytes": 10153,
+      "text_sha256": "3ac4eab4ba3cf7c1304470ccedb253b81811fba52003ed07961b42b45f5836fd"
+    },
+    "D23-2026_113.pdf": {
+      "pages": 17,
+      "pdf_sha256": "b018c3c3e73f1143f2c33862090b1e1171145e5fe97aebcaf47beebe36ce9a3b",
+      "text_bytes": 20259,
+      "text_sha256": "0955dbbb45df5ff4056a52bfb0de7e52e9e76f0ee3e78a9603a4164dbe7d649b"
+    }
+  },
+  "pymupdf": "1.28.2",
+  "reference_sha256": "bdb67392e891e5499b870ea098f21168ff1ae62bc4511fc10fbe982d3472889a"
+}

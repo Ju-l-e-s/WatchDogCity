@@ -1,0 +1,229 @@
+{
+  "title": "Taxe sur la publicité extérieure pour 2027",
+  "summary": "À compter du 1er janvier 2027, Bègles actualise la taxe sur la publicité extérieure selon le support et sa surface.",
+  "topic_tag": "Administration",
+  "is_substantial": true,
+  "analysis_data": {
+    "contexte": null,
+    "decision": "À compter du 1er janvier 2027, Bègles actualise la taxe sur la publicité extérieure selon le support et sa surface.",
+    "impacts": "Néant",
+    "points_debattus": null
+  },
+  "critical_facts": [
+    {
+      "id": "decision",
+      "kind": "DECISION",
+      "label": "À compter du 1er janvier 2027, Bègles actualise la taxe sur la publicité extérieure selon le support et sa surface.",
+      "audience": "BRIEF",
+      "status": "ADOPTE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "D’appliquer les tarifs suivants à partir du 1er janvier 2027"
+      }
+    },
+    {
+      "id": "vote",
+      "kind": "VOTE",
+      "label": "29 voix pour et 9 abstentions",
+      "audience": "BRIEF",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "Pour | 29 ; Abstentions | 9",
+        "cell": "VOTANTS / VOIX"
+      },
+      "vote": {
+        "for": 29,
+        "against": 0,
+        "abstain": 9
+      }
+    },
+    {
+      "id": "tarif-1",
+      "kind": "FINANCE",
+      "label": "Affichage non numérique — Superficie ≤ 50 m²",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Superficie ≤ 50 m² | 19,20 €",
+        "cell": "Affichage non numérique / Superficie ≤ 50 m² / Tarification 2027"
+      },
+      "money": {
+        "cents": 1920,
+        "period": "2027",
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par mètre carré"
+      }
+    },
+    {
+      "id": "tarif-2",
+      "kind": "FINANCE",
+      "label": "Affichage non numérique — Superficie > 50 m²",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Superficie > 50 m² | 41,90 €",
+        "cell": "Affichage non numérique / Superficie > 50 m² / Tarification 2027"
+      },
+      "money": {
+        "cents": 4190,
+        "period": "2027",
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par mètre carré"
+      }
+    },
+    {
+      "id": "tarif-3",
+      "kind": "FINANCE",
+      "label": "Affichage numérique — Superficie ≤ 50 m²",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Superficie ≤ 50 m² | 57,80 €",
+        "cell": "Affichage numérique / Superficie ≤ 50 m² / Tarification 2027"
+      },
+      "money": {
+        "cents": 5780,
+        "period": "2027",
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par mètre carré"
+      }
+    },
+    {
+      "id": "tarif-4",
+      "kind": "FINANCE",
+      "label": "Affichage numérique — Superficie > 50 m²",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Superficie > 50 m² | 115,50 €",
+        "cell": "Affichage numérique / Superficie > 50 m² / Tarification 2027"
+      },
+      "money": {
+        "cents": 11550,
+        "period": "2027",
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par mètre carré"
+      }
+    },
+    {
+      "id": "tarif-5",
+      "kind": "FINANCE",
+      "label": "Enseignes — 7 m² < Superficie ≤ 12 m²",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "7 m² < Superficie ≤ 12 m² | 19,20 €",
+        "cell": "Enseignes / 7 m² < Superficie ≤ 12 m² / Tarification 2027"
+      },
+      "money": {
+        "cents": 1920,
+        "period": "2027",
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par mètre carré"
+      }
+    },
+    {
+      "id": "tarif-6",
+      "kind": "FINANCE",
+      "label": "Enseignes — 12m² < Superficie ≤ 50 m²",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "12m² < Superficie ≤ 50 m² | 38,40 €",
+        "cell": "Enseignes / 12m² < Superficie ≤ 50 m² / Tarification 2027"
+      },
+      "money": {
+        "cents": 3840,
+        "period": "2027",
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par mètre carré"
+      }
+    },
+    {
+      "id": "tarif-7",
+      "kind": "FINANCE",
+      "label": "Enseignes — Superficie > 50 m²",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "Superficie > 50 m² | 78,70 €",
+        "cell": "Enseignes / Superficie > 50 m² / Tarification 2027"
+      },
+      "money": {
+        "cents": 7870,
+        "period": "2027",
+        "category": "TARIF",
+        "role": "TARIF",
+        "basis": "par mètre carré"
+      }
+    },
+    {
+      "id": "exemption-surface",
+      "kind": "CONDITION",
+      "label": "Exonération des enseignes dont la surface totale ne dépasse pas 7 m²",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "Les enseignes dont la somme totale des superficies est inférieure ou égale à 7 m²."
+      }
+    },
+    {
+      "id": "exemption-support",
+      "kind": "CONDITION",
+      "label": "Exonération pour le mobilier urbain et les kiosques à journaux",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "Les dispositifs publicitaires apposés sur des éléments de mobilier urbain ou de kiosque à journaux."
+      }
+    },
+    {
+      "id": "signature",
+      "kind": "DECISION",
+      "label": "Autorisation de signature au maire ou à son représentant",
+      "audience": "BRIEF",
+      "status": "ADOPTE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "D’autoriser Monsieur le Maire ou son représentant à signer tous les actes relatifs à cette affaire."
+      }
+    },
+    {
+      "id": "imputation",
+      "kind": "OTHER",
+      "label": "Recette imputée au chapitre 731, article 73174",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "D’imputer la recette au chapitre 731, article 73174 du budget principal de la Ville."
+      }
+    }
+  ],
+  "vote": {
+    "has_vote": true,
+    "pour": 29,
+    "contre": 0,
+    "abstention": 9
+  },
+  "climate_impact": "neutre",
+  "budget_impact": 0,
+  "budget_type": "AUCUN",
+  "budget_note": ""
+}

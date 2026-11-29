@@ -1,0 +1,230 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
+	"github.com/stretchr/testify/require"
+	"github.com/watchdog/shared"
+)
+
+func replayNativeResponses(t *testing.T) map[string]string {
+	t.Helper()
+	archive, err := os.ReadFile(pilotArchiveCorpus + "/pilot_pdf_native_2026-11.jsonl")
+	require.NoError(t, err)
+	require.Equal(t, "ada221861ef9c7a2ff2e9955743d1d499093c6d0eddc08baa433620386b44024", digest(archive))
+	replay := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(archive)), "\n") {
+		var row struct {
+			Kind, Arm, PDF, Raw string
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &row))
+		if row.Kind == "response" {
+			replay[row.PDF+"/"+row.Arm] = row.Raw
+		}
+	}
+	require.Len(t, replay, 8)
+	return replay
+}
+
+func TestProjectionNativeReplays(t *testing.T) {
+	replay := replayNativeResponses(t)
+	for _, doc := range loadPilotCorpus(t) {
+		pdf := readPilotPDF(t, doc)
+		for _, arm := range []string{"A", "B"} {
+			t.Run(doc.ID+"/"+arm, func(t *testing.T) {
+				raw := replay[doc.ID+"/"+arm]
+				require.NotEmpty(t, raw)
+				before, err := parseGeminiResponse(raw)
+				require.NoError(t, err)
+				after, err := validatePDFExtraction(factCheckResponse(raw), pdf)
+				require.NoError(t, err)
+				require.Equal(t, before.CriticalFacts, after.SourceFacts.Facts)
+				require.Equal(t, doc.SHA256, after.SourceFacts.PDFSHA256)
+				require.Equal(t, shared.ProofStructural, after.SourceFacts.ProofStatus)
+				require.False(t, after.SourceFacts.Reviewed())
+
+				if !strings.HasPrefix(doc.ID, "D23") {
+					require.Equal(t, before.BudgetNote, after.BudgetNote)
+					require.Empty(t, after.budgetNoteBeforeProjection)
+					return
+				}
+				require.Equal(t, before.BudgetNote, after.budgetNoteBeforeProjection)
+				require.NotEqual(t, before.BudgetNote, after.BudgetNote)
+
+				payload, err := factCheckPayload(after)
+				require.NoError(t, err)
+				require.NotContains(t, string(payload), before.BudgetNote)
+				contents, err := pdfFactCheckContents(pdf, payload, financialTargets(after), after.budgetNoteBeforeProjection)
+				require.NoError(t, err)
+				require.Equal(t, pdf, contents[0].Parts[0].InlineData.Data)
+				require.Contains(t, contents[0].Parts[2].Text, after.BudgetNote)
+				require.NotContains(t, contents[0].Parts[2].Text, before.BudgetNote)
+				require.Contains(t, contents[0].Parts[3].Text, before.BudgetNote)
+				require.Contains(t, contents[0].Parts[3].Text, "ne constitue aucune preuve")
+				if arm == "B" {
+					require.Contains(t, before.BudgetNote, "ajustement proportionnel")
+					require.NotContains(t, string(payload), "ajustement proportionnel")
+				}
+			})
+		}
+	}
+}
+
+func TestProjectionPreservesDocumentedDatesAndTableDistinctions(t *testing.T) {
+	replay := replayNativeResponses(t)
+	for _, example := range []struct {
+		pdf   string
+		added []shared.SourceFact
+	}{
+		{"D07", []shared.SourceFact{
+			{ID: "specific-dates", Kind: "DATE", Audience: "SITE", Status: "PREVU", Label: "Recensement des habitations mobiles et des personnes sans abri les 21 et 22 janvier 2027",
+				Evidence: shared.PDFPassage{Page: 3, Excerpt: "Recensement des Habitations mobiles et personnes sans abri (HMSA) le 21 et 22 janvier 2027"}},
+			{ID: "no-budget-total", Kind: "OTHER", Audience: "SITE", Status: "CONSTATE", Label: "La délibération fixe des tarifs sans chiffrer la dépense totale",
+				Evidence: shared.PDFPassage{Page: 2, Excerpt: "difficile de quantifier à l’avance et qui sera rémunéré après service fait"}},
+		}},
+		{"D09", []shared.SourceFact{
+			{ID: "decision-date", Kind: "DATE", Audience: "SITE", Status: "CONSTATE", Label: "Décision du 16 novembre 2026",
+				Evidence: shared.PDFPassage{Page: 5, Excerpt: "Fait et délibéré le 16 novembre 2026"}},
+		}},
+		{"D10", []shared.SourceFact{
+			{ID: "cp-difference", Kind: "DISCREPANCY", Audience: "SITE", Status: "CONSTATE", Label: "Écart entre les colonnes des CP 2026 de Prévert",
+				Evidence:   shared.PDFPassage{Page: 4, Excerpt: "7,179,457.12 | - 200,000 € | 6,479,457.12", Cell: "Ligne 23-01, CP ouverts avant DM1, Réajustement, CP ouverts après DM1"},
+				Comparison: &shared.SourceComparison{Before: new(int64(717945712)), After: new(int64(647945712)), Printed: new(int64(-20000000))}},
+		}},
+	} {
+		t.Run(example.pdf, func(t *testing.T) {
+			doc := findPilotDocument(t, example.pdf)
+			pdf := readPilotPDF(t, doc)
+			before, err := parseGeminiResponse(replay[doc.ID+"/B"])
+			require.NoError(t, err)
+			before.CriticalFacts = append(before.CriticalFacts, example.added...)
+			wire, err := json.Marshal(before)
+			require.NoError(t, err)
+			after, err := validatePDFExtraction(factCheckResponse(string(wire)), pdf)
+			require.NoError(t, err)
+			require.Equal(t, before.CriticalFacts, after.SourceFacts.Facts)
+			require.Equal(t, before.BudgetChanges, after.BudgetChanges)
+			require.EqualValues(t, 0, after.BudgetImpact)
+			require.Empty(t, after.BudgetNote)
+			if example.pdf == "D10" {
+				diff := factInReplay(t, after.SourceFacts.Facts, "cp-difference").Text()
+				require.Contains(t, diff, "un ajustement de −200 000 €")
+				require.Contains(t, diff, "donne −700 000 €")
+			}
+		})
+	}
+}
+
+func TestProjectionKeepsLinkedConditionAndItsProof(t *testing.T) {
+	doc := findPilotDocument(t, "D23")
+	pdf := readPilotPDF(t, doc)
+	raw := replayNativeResponses(t)[doc.ID+"/B"]
+	r, err := parseGeminiResponse(raw)
+	require.NoError(t, err)
+	// Annotated correction of a recorded candidate. This is a simulated
+	// extraction, with an independent passage for each operation.
+	const amountID = "fact_subvention_montant"
+	clause := shared.SourceFact{
+		ID: "revision-proportionnelle", Kind: "CONDITION", Audience: "EXTRACTION",
+		Status: "CONDITIONNEL", Label: "La subvention est réduite proportionnellement si les dépenses réelles sont inférieures à l’assiette retenue",
+		Evidence:        shared.PDFPassage{Page: 5, Excerpt: "Dans l’hypothèse où les dépenses réelles s’avèreraient être inférieures au montant des dépenses éligibles retenu, le montant définitif de la subvention sera déterminé par application de la règle de proportionnalité"},
+		FinancialFactID: amountID,
+	}
+	for i := range r.CriticalFacts {
+		f := &r.CriticalFacts[i]
+		switch f.ID {
+		case amountID:
+			f.Audience = "EXTRACTION"
+		case "fact_nature_plantations":
+			f.Kind, f.Status, f.Label = "EXECUTION", "REALISE", "Travaux de plantation réalisés dans les deux sites"
+			f.Evidence = shared.PDFPassage{Page: 2, Excerpt: "pour les travaux réalisés au Parc des Sœurs de la Charité et pour l’aménagement paysager de la cour de l’école maternelle La Ferrade"}
+		}
+	}
+	secondary := shared.SourceFact{ID: "coordination", Kind: "CONDITION", Audience: "EXTRACTION", Status: "CONDITIONNEL",
+		Label: "Indication secondaire de suivi", Evidence: shared.PDFPassage{Page: 6, Excerpt: "La commune s’engage à faciliter le contrôle par Bordeaux Métropole"}}
+	r.CriticalFacts = append(r.CriticalFacts, clause, secondary)
+	wire, err := json.Marshal(r)
+	require.NoError(t, err)
+	got, err := validatePDFExtraction(factCheckResponse(string(wire)), pdf)
+	require.NoError(t, err)
+	require.Contains(t, got.BudgetNote, "23 792 € au maximum")
+	require.NotContains(t, got.BudgetNote, clause.Label) // A single public fact carries the clause and its citation.
+	require.Equal(t, "AUTORISE", factInReplay(t, got.CriticalFacts, "fact_autorisation_signature").Status)
+	require.Equal(t, "REALISE", factInReplay(t, got.CriticalFacts, "fact_nature_plantations").Status)
+	amount := factInReplay(t, got.CriticalFacts, amountID)
+	require.Equal(t, "PREVU", amount.Status)
+	require.Equal(t, "SITE", amount.Audience)
+	require.Equal(t, secondary, factInReplay(t, got.CriticalFacts, secondary.ID))
+	clause.Audience = "SITE"
+	require.Equal(t, clause, factInReplay(t, got.SourceFacts.Facts, clause.ID))
+	require.False(t, got.SourceFacts.Reviewed())
+	publicPayload, err := factCheckPayload(got)
+	require.NoError(t, err)
+	require.Contains(t, string(publicPayload), clause.Label)
+	require.Contains(t, string(publicPayload), clause.Evidence.Excerpt)
+
+	item, err := attributevalue.MarshalMap(got.SourceFacts)
+	require.NoError(t, err)
+	var reloaded shared.SourceFacts
+	require.NoError(t, attributevalue.UnmarshalMap(item, &reloaded))
+	require.Equal(t, *got.SourceFacts, reloaded)
+}
+
+func TestProjectionFreeTextDoesNotCreateEvidence(t *testing.T) {
+	doc := findPilotDocument(t, "D23")
+	pdf := readPilotPDF(t, doc)
+	r, err := parseGeminiResponse(replayNativeResponses(t)[doc.ID+"/B"])
+	require.NoError(t, err)
+	r.BudgetNote = "La subvention a déjà été encaissée."
+	wire, err := json.Marshal(r)
+	require.NoError(t, err)
+	got, err := validatePDFExtraction(factCheckResponse(string(wire)), pdf)
+	require.NoError(t, err)
+	require.Equal(t, r.CriticalFacts, got.CriticalFacts)
+	require.NotContains(t, got.BudgetNote, "encaissée")
+	require.Equal(t, r.BudgetNote, got.budgetNoteBeforeProjection)
+	payload, err := factCheckPayload(got)
+	require.NoError(t, err)
+	require.NotContains(t, string(payload), "encaissée")
+	require.False(t, got.SourceFacts.Reviewed())
+}
+
+func TestProjectionValidatesFinancialLinksAndKeepsLegacyForfait(t *testing.T) {
+	amount := shared.SourceFact{ID: "aide", Kind: "FINANCE", Audience: "SITE", Status: "ADOPTE", Label: "Montant fixe de l’aide",
+		Evidence: shared.PDFPassage{Page: 2, Excerpt: "Le conseil fixe l’aide forfaitaire à 2 000 €."},
+		Money:    &shared.SourceMoney{Cents: new(int64(200000)), Category: "SUBVENTION", Role: "MONTANT", Basis: "forfaitaire"}}
+	condition := shared.SourceFact{ID: "clause", Kind: "CONDITION", Audience: "SITE", Status: "CONDITIONNEL", Label: "Soumis à la remise des justificatifs",
+		Evidence: shared.PDFPassage{Page: 3, Excerpt: "Versement après réception des justificatifs."}}
+	for _, link := range []string{"", "aide", "unknown", "decision"} {
+		t.Run("lien "+link, func(t *testing.T) {
+			f := condition
+			f.FinancialFactID = link
+			r := reviewCandidate(amount, f)
+			err := validateCriticalFacts(r)
+			if link == "unknown" || link == "decision" {
+				require.ErrorContains(t, err, "financial_fact_id")
+				return
+			}
+			require.NoError(t, err)
+			r.BudgetImpact, r.BudgetType = 2000, "RECETTE"
+			require.NoError(t, projectBudgetNote(r))
+			require.Contains(t, r.BudgetNote, "2 000 € forfaitaire")
+			require.Equal(t, f, factInReplay(t, r.CriticalFacts, f.ID))
+			if link == "" {
+				out, err := json.Marshal(r.CriticalFacts)
+				require.NoError(t, err)
+				require.NotContains(t, string(out), "financial_fact_id")
+			}
+		})
+	}
+	condition.FinancialFactID = amount.ID
+	condition.Evidence.Excerpt = ""
+	require.ErrorContains(t, validateCriticalFacts(reviewCandidate(amount, condition)), "invalid ID, classification or passage")
+	condition.Evidence.Excerpt = "Versement après réception des justificatifs."
+	condition.Kind = "DATE"
+	require.ErrorContains(t, validateCriticalFacts(reviewCandidate(amount, condition)), "financial_fact_id")
+}

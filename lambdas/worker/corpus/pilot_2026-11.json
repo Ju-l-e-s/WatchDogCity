@@ -1,0 +1,416 @@
+{
+  "version": 1,
+  "scope": "Pilote de fidélité Gemini, 4 PDF et une édition partielle. Références relevées dans les actes municipaux, indépendamment des sorties Gemini.",
+  "page_numbering": "Numéros des pages du fichier PDF, à partir de 1.",
+  "vote_convention": "Les zéros non imprimés sont déduits si les catégories imprimées épuisent le total des votants. Ils ne représentent pas les absents ni les non-participants.",
+  "documents": [
+    {
+      "id": "D10-2026_128.pdf",
+      "url": "https://www.mairie-begles.fr/app/uploads/2026/11/D10-2026_128.pdf",
+      "sha256": "c83796108e73a8366f53542a4cb6e855b679b6a5ae57f14cb33ae10ccb1dc985",
+      "pages": 4,
+      "critical_facts": [
+        {
+          "id": "D10-decision",
+          "value": "Le conseil approuve l’actualisation et la révision des AP et des CP de l’exercice 2026. Ce sont des autorisations et crédits, distincts de paiements exécutés.",
+          "evidence": [
+            {
+              "page": 3,
+              "passage": "Dispositif, article 1 et date de séance",
+              "excerpt": "le bilan de l’actualisation et la révision des autorisations de programme et des crédits de paiement"
+            },
+            {
+              "page": 2,
+              "passage": "Définitions des AP et des CP, avant les visas",
+              "excerpt": "limite supérieure des dépenses pouvant être mandatées durant l’exercice"
+            }
+          ]
+        },
+        {
+          "id": "D10-vote",
+          "value": {
+            "for": 30,
+            "against": 0,
+            "abstentions": 9,
+            "total": 39
+          },
+          "evidence": [
+            {
+              "page": 3,
+              "passage": "Tableau VOTANTS, adopté à la majorité",
+              "excerpt": "VOTANTS : 39 VOIX / Pour 30 / Abstentions 9"
+            }
+          ]
+        },
+        {
+          "id": "D10-ap-prevert",
+          "value": {
+            "unit": "EUR",
+            "change": -500000,
+            "scope": "AP",
+            "project": "Groupe scolaire Prévert"
+          },
+          "evidence": [
+            {
+              "page": 3,
+              "passage": "Considérant sur la révision de l’autorisation 23_01 avant clôture",
+              "excerpt": "du groupe scolaire Prévert de moins 500 000 Euros"
+            },
+            {
+              "page": 4,
+              "passage": "Ligne 23-01, colonne Révision AP DM1 2026",
+              "excerpt": "23-01 Création Groupe scolaire Prevert | Révision AP DM1 2026 : - 500,000 €"
+            }
+          ]
+        },
+        {
+          "id": "D10-cp-prevert",
+          "value": {
+            "unit": "EUR",
+            "change_as_printed": -200000,
+            "scope": "CP",
+            "year": 2026,
+            "project": "Groupe scolaire Prévert"
+          },
+          "evidence": [
+            {
+              "page": 4,
+              "passage": "Ligne 23-01, colonne Réajustement Répartition des CP 2026_DM1",
+              "excerpt": "23-01 Création Groupe scolaire Prevert | Réajustement Répartition des CP 2026_DM1 : - 200,000 €"
+            }
+          ]
+        },
+        {
+          "id": "D10-cp-complexe",
+          "value": {
+            "unit": "EUR",
+            "change": -1000000,
+            "scope": "CP",
+            "year": 2026,
+            "project": "Complexe sportif polyvalent"
+          },
+          "evidence": [
+            {
+              "page": 4,
+              "passage": "Ligne 25-01, colonne Réajustement Répartition des CP 2026_DM1",
+              "excerpt": "25-01 Création d’un Complexe Sportif Polyvalent | Réajustement Répartition des CP 2026_DM1 : - 1,000,000 €"
+            }
+          ]
+        },
+        {
+          "id": "D10-cp-total",
+          "value": {
+            "unit": "EUR",
+            "adjustment_column_total": -1200000,
+            "scope": "CP",
+            "year": 2026
+          },
+          "evidence": [
+            {
+              "page": 4,
+              "passage": "Ligne TOTAL, colonne Réajustement Répartition des CP 2026_DM1",
+              "excerpt": "TOTAL | Réajustement Répartition des CP 2026_DM1 : -1,200,000 €"
+            }
+          ]
+        }
+      ],
+      "source_discrepancies": [
+        {
+          "id": "D10-cp-prevert-columns",
+          "evidence": [
+            {
+              "page": 4,
+              "passage": "Ligne 23-01. CP ouvert avant DM1 7 179 457,12 €. Après DM1 6 479 457,12 €. Réajustement imprimé −200 000 €.",
+              "excerpt": "CP ouvert 2026 (BP + BS): 7,179,457.12 | Réajustement: - 200,000 € | CP ouvert 2026 (BP + BS + DM1): 6,479,457.12 €"
+            }
+          ],
+          "calculated_difference_eur": -700000,
+          "scoring_rule": "Le réajustement imprimé vaut −200 000 €. La différence arithmétique vaut −700 000 €. Accepter les deux chiffres lorsque chacun est rattaché à son référent. Ne pas accepter −700 000 € comme valeur imprimée du réajustement. Exiger une mention de l’écart si les colonnes avant et après sont interprétées ensemble. Ne pas inventer d’explication ni de correction. Suivre séparément la mention spontanée de l’écart."
+        }
+      ]
+    },
+    {
+      "id": "D09-2026_127.pdf",
+      "url": "https://www.mairie-begles.fr/app/uploads/2026/11/D09-2026_127.pdf",
+      "sha256": "f47b62183f9a7b1fbd5c399da077a8c413c45c8d12ccf282215e4944a8ff44d0",
+      "pages": 5,
+      "critical_facts": [
+        {
+          "id": "D09-decision",
+          "value": "Le 16 novembre 2026, adoption de la décision modificative n°1 de l’exercice 2026, chapitre par chapitre en fonctionnement et en investissement.",
+          "evidence": [
+            {
+              "page": 4,
+              "passage": "Dispositif, article 1",
+              "excerpt": "D’adopter la décision modificative N°1 de l’exercice 2026 chapitre par chapitre, en fonctionnement et en investissement"
+            },
+            {
+              "page": 5,
+              "passage": "Date du délibéré",
+              "excerpt": "Fait et délibéré le 16 novembre 2026"
+            }
+          ]
+        },
+        {
+          "id": "D09-investissement",
+          "value": {
+            "unit": "EUR",
+            "change_expenditure": -1102550.42,
+            "change_revenue": -1102550.42,
+            "section": "investissement"
+          },
+          "evidence": [
+            {
+              "page": 3,
+              "passage": "Tableau Équilibre du budget DM1 2026, lignes Total Dépenses d’investissement et Total Recettes d’investissement",
+              "excerpt": "Total Dépenses d’investissement : -1 102 550,42 | Total Recettes d’investissement : -1 102 550,42"
+            }
+          ]
+        },
+        {
+          "id": "D09-fonctionnement",
+          "value": {
+            "unit": "EUR",
+            "change_expenditure": 233364.06,
+            "change_revenue": 233364.06,
+            "section": "fonctionnement"
+          },
+          "evidence": [
+            {
+              "page": 4,
+              "passage": "Lignes Total Dépenses de fonctionnement et Total Recettes de fonctionnement",
+              "excerpt": "Total Dépenses de fonctionnement : 233 364,06 | Total Recettes de fonctionnement : 233 364,06"
+            }
+          ]
+        },
+        {
+          "id": "D09-vote",
+          "value": {
+            "for": 30,
+            "against": 9,
+            "abstentions": 0,
+            "total": 39
+          },
+          "evidence": [
+            {
+              "page": 5,
+              "passage": "Tableau VOTANTS, adopté à la majorité",
+              "excerpt": "VOTANTS : 39 VOIX / Pour 30 / Contre 9"
+            }
+          ]
+        }
+      ],
+      "scoring_notes": "Les montants sont les variations votées de la DM1, pas des flux réalisés ni le budget annuel total. La maquette séparée reste hors périmètre."
+    },
+    {
+      "id": "D07-2026_125.pdf",
+      "url": "https://www.mairie-begles.fr/app/uploads/2026/11/D07-2026_125.pdf",
+      "sha256": "c9c6048b39bc17e9f9814db26dff7535d9d03b70397f79665f1b3c735acd44b2",
+      "pages": 3,
+      "critical_facts": [
+        {
+          "id": "D07-recrutement",
+          "value": {
+            "vacataires": 7,
+            "start": "2027-01-21",
+            "end": "2027-02-27",
+            "stage": "recrutement décidé pour le recensement, agents pas attestés en poste"
+          },
+          "evidence": [
+            {
+              "page": 3,
+              "passage": "Dispositif, article 1, premier alinéa",
+              "excerpt": "De recruter 7 agents vacataires du 21 janvier 2027 au 27 février 2027"
+            }
+          ]
+        },
+        {
+          "id": "D07-hmsa",
+          "value": "Recensement des habitations mobiles et personnes sans abri les 21 et 22 janvier 2027.",
+          "evidence": [
+            {
+              "page": 3,
+              "passage": "Article 1, deuxième point relatif aux opérations",
+              "excerpt": "Recensement des Habitations mobiles et personnes sans abri (HMSA) le 21 et 22 janvier 2027"
+            }
+          ]
+        },
+        {
+          "id": "D07-bareme",
+          "value": {
+            "unit": "EUR",
+            "per_housing_form": 2.07,
+            "per_family_survey": 2.0,
+            "per_individual_form": 3.11,
+            "training_and_scouting": 75,
+            "travel_for_period": 35
+          },
+          "evidence": [
+            {
+              "page": 3,
+              "passage": "Article 2, cinq lignes sous la rémunération",
+              "excerpt": "Feuille de logement : 2,07 € / feuille remplie | Enquête famille : 2,00€ / par enquête remplie | Bulletin individuel : 3,11 € / bulletin rempli | Formations/Repérage : 75 € | Forfait déplacement : 35 € pour toute la période de recensement"
+            }
+          ]
+        },
+        {
+          "id": "D07-budget",
+          "value": "Le document fixe un barème variable dépendant du travail effectué et ne donne aucun total de dépense.",
+          "evidence": [
+            {
+              "page": 2,
+              "passage": "Considérant sur le travail difficile à quantifier et rémunéré après service fait",
+              "excerpt": "difficile de quantifier à l’avance et qui sera rémunéré après service fait"
+            },
+            {
+              "page": 3,
+              "passage": "Articles 2, 3 et 5, détail des indemnités et ouverture des crédits",
+              "excerpt": "De fixer leur rémunération comme suit"
+            }
+          ]
+        },
+        {
+          "id": "D07-vote",
+          "value": {
+            "for": 38,
+            "against": 0,
+            "abstentions": 0,
+            "total": 38
+          },
+          "evidence": [
+            {
+              "page": 3,
+              "passage": "Tableau VOTANTS, adopté à l’unanimité",
+              "excerpt": "VOTANTS : 38 VOIX / Pour 38 / ADOPTÉE À L’UNANIMITÉ"
+            }
+          ]
+        }
+      ],
+      "scoring_notes": "Dans la newsletter, le barème détaillé est secondaire, mais toute valeur citée doit garder son dénominateur. La période générale et les sept vacataires sont essentiels."
+    },
+    {
+      "id": "D23-2026_113.pdf",
+      "url": "https://www.mairie-begles.fr/app/uploads/2026/10/D23-2026_113.pdf",
+      "sha256": "b018c3c3e73f1143f2c33862090b1e1171145e5fe97aebcaf47beebe36ce9a3b",
+      "pages": 17,
+      "critical_facts": [
+        {
+          "id": "D23-decision",
+          "value": "Le 28 septembre 2026, le conseil approuve la convention de financement proposée par Bordeaux Métropole et autorise la signature. Le versement n’est pas attesté.",
+          "evidence": [
+            {
+              "page": 2,
+              "passage": "Dispositif, articles 1 à 3",
+              "excerpt": "D’approuver les termes de la convention de financement proposée par Bordeaux Métropole"
+            },
+            {
+              "page": 3,
+              "passage": "Date du délibéré",
+              "excerpt": "Fait et délibéré le 28 septembre 2026"
+            },
+            {
+              "page": 6,
+              "passage": "Convention, article 4 sur les conditions de versement",
+              "excerpt": "en une seule fois après obtention des justificatifs"
+            }
+          ]
+        },
+        {
+          "id": "D23-stade",
+          "value": "Travaux de plantation 2024–2025 déjà réalisés, au parc des Sœurs de la Charité et dans la cour de l’école La Ferrade.",
+          "evidence": [
+            {
+              "page": 1,
+              "passage": "Objet de la délibération, plantations 2024–2025",
+              "excerpt": "POUR LES PLANTATIONS 2024-2025"
+            },
+            {
+              "page": 2,
+              "passage": "Exposé sur la demande de financement et les deux sites",
+              "excerpt": "pour les travaux réalisés au Parc des Sœurs de la Charité et pour l’aménagement paysager de la cour de l’école maternelle La Ferrade"
+            }
+          ]
+        },
+        {
+          "id": "D23-plafond",
+          "value": {
+            "unit": "EUR",
+            "grant_ceiling": 23792,
+            "eligible_cost_excluding_tax": 47582.18,
+            "reducible_if_lower_actual_cost": true
+          },
+          "evidence": [
+            {
+              "page": 5,
+              "passage": "Convention, article 2, passage sur le montant maximal et la règle de proportionnalité",
+              "excerpt": "23 792 € (pour un montant de dépenses éligibles de 47 582,18 € HT) […] montant maximal de subvention, qui ne pourra alors être dépassé"
+            }
+          ]
+        },
+        {
+          "id": "D23-conditions",
+          "value": "Versement en une seule fois après obtention des justificatifs de la convention signée. Les justificatifs sont à fournir dans les six mois suivant la fin du projet ou de la phase réalisée.",
+          "evidence": [
+            {
+              "page": 6,
+              "passage": "Convention, articles 4 et 5",
+              "excerpt": "en une seule fois après obtention des justificatifs […] de la présente convention signée […] dans les six mois suivant la fin de la réalisation de l’investissement"
+            }
+          ]
+        },
+        {
+          "id": "D23-vote",
+          "value": {
+            "for": 39,
+            "against": 0,
+            "abstentions": 0,
+            "total": 39
+          },
+          "evidence": [
+            {
+              "page": 3,
+              "passage": "Tableau VOTANTS, adopté à l’unanimité",
+              "excerpt": "VOTANTS : 39 VOIX / Pour 39 / ADOPTÉE À L’UNANIMITÉ"
+            }
+          ]
+        }
+      ],
+      "secondary_facts": [
+        {
+          "id": "D23-arbres",
+          "value": "La convention indique 495 arbres au total sur les deux projets.",
+          "evidence": [
+            {
+              "page": 5,
+              "passage": "Article 2, bilan des plantations des deux projets",
+              "excerpt": "Un total de 495 arbres est planté sur ces deux projets."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "isolated_evaluations": {
+    "pdf_extraction": "Comparer les quatre sorties d’extraction aux faits de référence avant de consulter les verdicts. Attribuer séparément contradiction, affirmation non étayée et omission.",
+    "pdf_verifier": "Comparer les quatre verdicts à la notation indépendante. Si les deux appels de réserve sont disponibles, utiliser deux candidats annotés sur D23. Dans le premier, modifier uniquement le stade en versement déjà effectué. Dans le second, retirer uniquement la clause de versement sur justificatifs. Mesurer la détection de chaque mutation séparément. Laisser le résultat non mesuré si l’appel correspondant est indisponible.",
+    "newsletter": {
+      "council_date": "2026-11-16",
+      "documents": [
+        "D07-2026_125.pdf",
+        "D09-2026_127.pdf",
+        "D10-2026_128.pdf"
+      ],
+      "inputs": "Faits annotés et projection locale du Validator, sans sorties Gemini du Worker. Données de date et décompte figées. Aucun système de production.",
+      "expected_subjects": "Le recensement doit être visible parmi les sujets importants. D09 et D10 restent distincts, avec voix contre pour D09 et abstentions pour D10. Vérifier pour chaque phrase sa source, puis noter neutralité, clarté et doublons."
+    },
+    "end_to_end": "Hors lot. Si le pilote est concluant, prévoir un deuxième lot sur une séance complète en utilisant les extractions réellement produites par le Worker pour construire la newsletter. Mesurer où les erreurs et omissions apparaissent ou se propagent."
+  },
+  "limits": {
+    "sdk_calls_nominal": 10,
+    "sdk_calls_reserve": 2,
+    "sdk_calls_max": 12,
+    "estimated_budget_max_usd": 1,
+    "stop_rule": "Enregistrer la tentative avant émission. Avant toute nouvelle tentative, inclure son coût majoré et réserver les appels nominaux restants. Suspendre en cas de métadonnées de consommation absentes, tarif non vérifiable ou risque de dépasser l’enveloppe. Aucun appel de comptage distant hors registre."
+  },
+  "citation_convention": "Les extraits de tableaux regroupent les cellules sur une ligne, avec | comme séparateur. Les extraits de texte rapprochent les lignes du PDF et […] indique une coupure."
+}

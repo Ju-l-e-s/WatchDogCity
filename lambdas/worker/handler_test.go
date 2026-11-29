@@ -13,7 +13,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
-	awslambda "github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/watchdog/shared"
@@ -60,22 +59,10 @@ func (m *mockDDB) TransactWriteItems(_ context.Context, params *dynamodb.Transac
 	return &dynamodb.TransactWriteItemsOutput{}, m.transactErr
 }
 
-type mockLambda struct {
-	invokeInput *awslambda.InvokeInput
-	invokeErr   error
-}
-
-func (m *mockLambda) Invoke(_ context.Context, params *awslambda.InvokeInput, _ ...func(*awslambda.Options)) (*awslambda.InvokeOutput, error) {
-	m.invokeInput = params
-	return &awslambda.InvokeOutput{}, m.invokeErr
-}
-
 func TestHandleRecord_TopicTagPersistence(t *testing.T) {
 	mockD := &mockDDB{}
-	mockL := &mockLambda{}
 	h := &WorkerHandler{
-		ddb:    mockD,
-		lambda: mockL,
+		ddb: mockD,
 	}
 	msg := SQSPayload{CouncilID: "C1", PDFURL: "https://example.com/D01.pdf"}
 
@@ -241,7 +228,7 @@ func (m *concurrentMockDDB) UpdateItem(_ context.Context, p *dynamodb.UpdateItem
 // counter exactly once and leave analysis_data populated.
 func TestHandleRecord_ConcurrentDuplicateCountsOnce(t *testing.T) {
 	m := newConcurrentMock(5)
-	h := &WorkerHandler{ddb: m, lambda: &mockLambda{}}
+	h := &WorkerHandler{ddb: m}
 	msg := SQSPayload{CouncilID: "C1", PDFURL: "https://example.com/D01.pdf", TotalPDFs: 5}
 
 	newResult := func() *GeminiResult {
@@ -274,24 +261,10 @@ func TestHandleRecord_ConcurrentDuplicateCountsOnce(t *testing.T) {
 	assert.True(t, m.delibs["D01.pdf"]["analysis_data"] != nil, "analysis_data must be present")
 }
 
-// countingLambda counts Invoke calls thread-safely.
-type countingLambda struct {
-	mu    sync.Mutex
-	count int
-}
-
-func (l *countingLambda) Invoke(_ context.Context, p *awslambda.InvokeInput, _ ...func(*awslambda.Options)) (*awslambda.InvokeOutput, error) {
-	l.mu.Lock()
-	l.count++
-	l.mu.Unlock()
-	return &awslambda.InvokeOutput{}, nil
-}
-
 // Several workers crossing the completion boundary together must increment the counter exactly once per PDF.
 func TestHandleRecord_ConcurrentCountingAtBoundary(t *testing.T) {
 	m := newConcurrentMock(3)
-	cl := &countingLambda{}
-	h := &WorkerHandler{ddb: m, lambda: cl}
+	h := &WorkerHandler{ddb: m}
 
 	urls := []string{"D01.pdf", "D02.pdf", "D03.pdf"}
 	var wg sync.WaitGroup
@@ -315,10 +288,6 @@ func TestHandleRecord_ConcurrentCountingAtBoundary(t *testing.T) {
 	m.mu.Lock()
 	assert.Equal(t, 3, m.processed, "every distinct pdf must be counted once")
 	m.mu.Unlock()
-
-	cl.mu.Lock()
-	assert.Equal(t, 0, cl.count, "validator must not be invoked by the worker")
-	cl.mu.Unlock()
 }
 
 // A worker that wrote the claim then crashed before counting leaves an item
@@ -333,7 +302,7 @@ func TestHandleRecord_RecoversUncountedAfterCrash(t *testing.T) {
 		}},
 		// no "counted" attribute — the crash happened before the increment
 	}
-	h := &WorkerHandler{ddb: m, lambda: &countingLambda{}}
+	h := &WorkerHandler{ddb: m}
 	msg := SQSPayload{CouncilID: "C1", PDFURL: "https://example.com/D01.pdf", TotalPDFs: 3}
 
 	// Two sequential retries: the first recovers and counts, the second is a noop.

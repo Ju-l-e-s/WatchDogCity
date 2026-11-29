@@ -1,0 +1,142 @@
+{
+  "checked_fields": [
+    "title",
+    "summary",
+    "topic_tag",
+    "is_substantial",
+    "acronyms",
+    "analysis_data",
+    "budget_impact",
+    "budget_type",
+    "budget_note",
+    "budget_breakdown",
+    "budget_changes",
+    "climate_impact",
+    "key_points",
+    "vote",
+    "disagreements",
+    "critical_facts"
+  ],
+  "coverage": [
+    {
+      "fact_id": "D10-vote",
+      "status": "CONFIRMED",
+      "page": 3
+    },
+    {
+      "fact_id": "D10-decision",
+      "status": "CONFIRMED",
+      "page": 4
+    },
+    {
+      "fact_id": "D10-decision-acte",
+      "status": "CONFIRMED",
+      "page": 3
+    },
+    {
+      "fact_id": "D10-ap-prevert",
+      "status": "CONFIRMED",
+      "page": 3
+    },
+    {
+      "fact_id": "D10-cp-prevert",
+      "status": "CONFIRMED",
+      "page": 4
+    },
+    {
+      "fact_id": "D10-cp-complexe",
+      "status": "CONFIRMED",
+      "page": 4
+    },
+    {
+      "fact_id": "D10-cp-total",
+      "status": "CONFIRMED",
+      "page": 4
+    },
+    {
+      "fact_id": "D10-cp-prevert-columns",
+      "status": "CONFIRMED",
+      "page": 4
+    }
+  ],
+  "findings": [],
+  "passages": [
+    {
+      "region": 0,
+      "section": "En-tête et convocation",
+      "secondary_reason": "Mentions institutionnelles et appel des présents"
+    },
+    {
+      "region": 1,
+      "section": "Exposé des motifs",
+      "secondary_reason": "Rappel de la réglementation AP/CP et visas des délibérations antérieures"
+    },
+    {
+      "region": 2,
+      "section": "Visas et considérants",
+      "fact_ids": [
+        "D10-ap-prevert"
+      ]
+    },
+    {
+      "region": 3,
+      "section": "Article 1 approbation",
+      "fact_ids": [
+        "D10-decision-acte"
+      ]
+    },
+    {
+      "region": 4,
+      "section": "Article 2 habilitation",
+      "secondary_reason": "Autorisation d'exécution conférée au Maire"
+    },
+    {
+      "region": 5,
+      "section": "Tableau de vote",
+      "fact_ids": [
+        "D10-vote"
+      ]
+    },
+    {
+      "region": 6,
+      "section": "Clôture et signatures",
+      "secondary_reason": "Signatures et mention d'adoption"
+    },
+    {
+      "region": 7,
+      "section": "En-tête de l'annexe",
+      "secondary_reason": "Mentions liminaires de la page d'annexe"
+    },
+    {
+      "region": 8,
+      "section": "Titre de l'annexe budgétaire",
+      "fact_ids": [
+        "D10-decision"
+      ]
+    },
+    {
+      "region": 9,
+      "section": "Tableau des AP et CP",
+      "fact_ids": [
+        "D10-cp-prevert",
+        "D10-cp-complexe",
+        "D10-cp-total",
+        "D10-cp-prevert-columns"
+      ]
+    }
+  ],
+  "prose_consistent": true,
+  "financial_checks": [
+    {
+      "field": "critical_facts[7].label",
+      "status": "SUPPORTED",
+      "evidence": [
+        {
+          "page": 4,
+          "excerpt": "23-01 Création Groupe scolaire Prevert | 7,179,457.12 | - 200,000 € | 6,479,457.12 €",
+          "cell": "23-01 Création Groupe scolaire Prevert / CP ouvert 2026 (BP + BS) / Réajustement Répartition des CP 2026_DM1 / CP ouvert 2026 (BP + BS+ DM1)"
+        }
+      ]
+    }
+  ]
+}

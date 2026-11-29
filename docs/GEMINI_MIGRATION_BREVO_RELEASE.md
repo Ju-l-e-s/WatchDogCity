@@ -11,7 +11,7 @@
 | Rédaction newsletter | `GEMINI_NEWSLETTER_WRITE_MODEL` | `gemini-3.8-flash` | low | 32 768 |
 | Vérification newsletter | `GEMINI_NEWSLETTER_VERIFY_MODEL` | `gemini-3.8-flash` | medium | 16 384 |
 
-Chaque fonction lit `GEMINI_MODEL` et `GEMINI_FACT_CHECK_MODEL` dans son environnement. Validator et Notifier utilisent le même couple newsletter. Le SDK Go et `GenerateContent` v1beta sont conservés. Les quatre schémas fonctionnels sont inchangés. L’essai simulé vérifie la sérialisation Go. L’acceptation des requêtes et schémas par Google reste à vérifier dans un projet d’essai.
+Chaque fonction lit `GEMINI_MODEL` et `GEMINI_FACT_CHECK_MODEL` dans son environnement. Le Validator utilise le couple newsletter. Le Notifier utilise les paramètres approuvés stockés par le Validator. Le SDK Go et `GenerateContent` v1beta sont conservés. Les quatre schémas fonctionnels sont inchangés. L’essai simulé vérifie la sérialisation Go. L’acceptation des requêtes et schémas par Google reste à vérifier dans un projet d’essai.
 
 ### Références et lacunes
 
@@ -19,7 +19,7 @@ Chaque fonction lit `GEMINI_MODEL` et `GEMINI_FACT_CHECK_MODEL` dans son environ
 - `D23-2026_113` couvre le plafond de 23 792 €, les justificatifs, la convention et la chronologie 2024–2025. Les [corrections de septembre](../scripts/corrections/2026-09-28.json#L294) indexent les pages 2, 5 et 6. Vérifier les votes et l’intégralité du dispositif sur les octets figés avant de retenir cette annotation.
 - `D06-2026_124`, `D07-2026_125` et `D09-2026_127` sont référencés dans [les essais Worker](../lambdas/worker/factcheck_test.go#L61). Il manque des annotations complètes de leurs faits essentiels.
 - La [fixture newsletter de migration](../lambdas/shared/newsletter_migration_test.go) combine des cas de stade et de financement déjà documentés, des votes injectés et un calendrier synthétique. Elle vérifie aussi que l’omission d’un fait essentiel ou d’un décompte est détectable. L’[instantané de juin](../scripts/localtest/fixtures/approved_council_2026-06-22.json) convient aux aperçus, il ne fournit pas les identifiants par sujet du contrat courant.
-- Le [manifeste PDF](../lambdas/worker/corpus/manifest.json) contient encore un gabarit. Aucun PDF de référence n’est versionné. Ajouter ensuite un budget dense, un PDF scanné et un conseil entier avec relecture humaine indépendante. Les assertions textuelles du lot initial mesurent quelques faits attendus. Elles ne remplacent pas la vérification phrase par phrase et peuvent rejeter une paraphrase correcte.
+- Le [corpus de régression actuel](../lambdas/worker/corpus/README.md) contient quatre PDF figés. Le manifeste à gabarit de l’essai initial est archivé. Ajouter ensuite un budget dense, un PDF scanné et un conseil entier avec relecture humaine indépendante. Les assertions textuelles du lot initial mesurent quelques faits attendus. Elles ne remplacent pas la vérification phrase par phrase et peuvent rejeter une paraphrase correcte.
 
 ### Progression et décision de mise en service
 

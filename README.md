@@ -5,7 +5,7 @@
 WatchDog City, publié sous le nom *L'Observatoire de Bègles*, est une plateforme indépendante qui transforme les documents municipaux de Bègles en synthèses claires, neutres et accessibles à tous.
 
 ## 🚀 Mission
-La politique locale produit des dizaines de pages de rapports techniques (PDF) souvent difficiles à suivre pour les citoyens. WatchDog City utilise les modèles Gemini configurés dans [`cdk/cities/begles.json`](cdk/cities/begles.json) pour extraire l'essentiel :
+La politique locale produit des dizaines de pages de rapports techniques (PDF) souvent difficiles à suivre pour les citoyens. WatchDog City utilise les modèles Gemini définis par étape dans [le CDK](cdk/watchdog_stack.py) pour extraire l'essentiel :
 - **Décisions concrètes** : Ce qui a été réellement acté.
 - **Impacts locaux** : Ce que cela change pour les habitants.
 - **Résultats de votes** : La position de la majorité et de l'opposition.
@@ -14,22 +14,21 @@ La politique locale produit des dizaines de pages de rapports techniques (PDF) s
 ## 🛠️ Architecture Technique
 Le projet repose sur une infrastructure **100% Serverless** sur AWS, gérée via **AWS CDK** :
 
-- **Backend (Go)** : 10 fonctions Lambda : Orchestrator, Worker, Aggregator, Validator, Publisher, Notifier, BrevoCampaignWebhook, Subscriber, Confirmer et Contact.
+- **Backend (Go)**. Orchestrator, Worker, Aggregator, Validator, Publisher et Notifier forment le pipeline. Subscriber, Confirmer et Contact servent les interactions du site. Le webhook Brevo est déployé si `WEBHOOK_SECRET` est configuré.
 - **IA (Google Gemini)** : les modèles d’extraction PDF, de vérification PDF, de rédaction de la newsletter et de vérification de la newsletter sont configurables par étape. Les [valeurs par défaut dans le code](lambdas/shared/gemini_response.go) et la [configuration CDK](cdk/watchdog_stack.py) décrivent leur sélection.
 - **Contrôle éditorial** : le Worker confronte chaque synthèse au PDF original avant stockage ; le Validator vérifie la complétude des PDF et les affirmations de la newsletter avant que le Publisher publie le site et que le Notifier prépare l'envoi. Le Publisher revérifie les nouveaux conseils approuvés ; les archives déjà approuvées nécessitent un audit et un backfill distincts.
 - **Faits essentiels**. Les nouvelles analyses conservent des faits critiques avec l’empreinte du PDF et des références par page. Le Worker construit la note budgétaire à partir des montants et stades structurés et peut lancer une vérification ciblée avant stockage. La fiche et la newsletter appliquent des niveaux de couverture adaptés à leur format.
 - **Données du site** : `data.json` en production est écrit uniquement par le Publisher. Le déploiement CDK met à jour les autres fichiers statiques et vérifie ensuite que `data.json` existe toujours dans S3.
 
-Les essais réels du fact-checking sont volontaires et consomment des appels Gemini. Après connexion AWS au profil `watchdog-admin`, `python3 scripts/localtest/run_worker_factcheck.py` vérifie un PDF officiel, `--recent-council-test` relance localement l'extraction et le fact-check des trois derniers PDF de Bègles sans écrire dans AWS, `--newsletter-stage-test` vérifie le stade des décisions et `--newsletter-fixture chemin/data.json` génère une newsletter locale contrôlée sans envoi. La clé est lue depuis la configuration de la Lambda Worker et n'est pas affichée.
 - **Frontend** : site statique dont les styles sont générés avec Tailwind CSS.
-- **Stockage** : DynamoDB pour les données structurées, S3 pour le site statique et les PDF.
+- **Stockage** : DynamoDB pour les données structurées et S3 pour le site statique. Le Worker télécharge les PDF depuis le site municipal.
 - **Sécurité** : Protection Cloudflare Turnstile et WAF pour minimiser les coûts et bloquer les spams.
 - **Monitoring** : Dashboard CloudWatch personnalisé pour le suivi des erreurs et des coûts en temps réel.
 
 Une fiche comptée déclenche l’agrégateur via DynamoDB Streams. Lorsque toute la séance est comptée, le Validator décide de son approbation. Une suspension documentaire conserve les fiches et bloque la publication de la séance. Une reprise technique après approbation utilise les paramètres de newsletter enregistrés.
 
 ## 📈 Suivi des Coûts
-Le projet intègre un suivi de consommation des jetons (tokens) Gemini directement dans le dashboard AWS, permettant une maîtrise totale du budget de fonctionnement.
+Le tableau de bord AWS suit les erreurs et les métriques Gemini disponibles. Les logs `gemini_attempt` donnent les modèles, durées et compteurs par tentative, dont les tokens de raisonnement lorsque Gemini les renvoie.
 
 ## 🔧 Installation & Maintenance
 ### Vérifications locales
@@ -38,7 +37,7 @@ Le projet intègre un suivi de consommation des jetons (tokens) Gemini directeme
 |---|---|
 | Une Lambda ou `lambdas/shared` | `go test -run TestNom ./...` pour cibler un test, puis `go test ./...` selon la portée, depuis le module concerné. Si `shared` change, repérer ses consommateurs depuis la racine avec `rg -l 'replace github.com/watchdog/shared' lambdas/*/go.mod scripts/*/go.mod`. |
 | Outils locaux | `(cd scripts/localtest && go test ./...)` ou `(cd scripts/backfill && go test ./...)`. Pour le backfill, ce contrôle vérifie la compilation. |
-| Tous les modules sous `lambdas/` | `make test` depuis la racine, avec le détecteur de courses. |
+| Modules Lambda et `scripts/localtest` | `make test` depuis la racine, avec le détecteur de courses et les options Gemini réelles désactivées. Avec les dépendances déjà en cache, ajouter `GOPROXY=off GOSUMDB=off` pour rester hors ligne. |
 | Compilation et empaquetage des 10 Lambdas | `make build` depuis la racine. |
 | Frontend | `npm run build` depuis `frontend/` après installation des dépendances avec `npm ci`. `npm run verify` vérifie les artefacts déjà construits. |
 | Infrastructure CDK | Depuis `cdk/`, `CDK_OUTDIR=cdk.out .venv/bin/python app.py` produit le modèle CloudFormation localement. Préparer l'environnement Python avec `cdk/requirements.txt`, les ZIP Lambda (`make build` à la racine) et les artefacts frontend. Pour une synthèse locale, renseigner `ACM_CERTIFICATE_ARN` avec un ARN de test au format ACM en `us-east-1`. |
@@ -47,7 +46,12 @@ Pour déployer, ouvrir une pull request vers `main`, attendre les vérifications
 
 Pour le détail des flux de données et des règles de validation, voir [`ARCHITECTURE.md`](ARCHITECTURE.md). Le [guide de transfert technique](docs/technical_handover.md) explique les choix et le fonctionnement du projet.
 
-Les scripts ponctuels de maintenance se trouvent dans [`scripts/`](scripts/) ; le backfill 2026 possède son propre module Go.
+### Configuration et outillage
+
+- **Production.** Le CDK configure les quatre modèles à partir des variables `GEMINI_PDF_EXTRACT_MODEL`, `GEMINI_PDF_VERIFY_MODEL`, `GEMINI_NEWSLETTER_WRITE_MODEL` et `GEMINI_NEWSLETTER_VERIFY_MODEL`. La configuration ville [`cdk/cities/begles.json`](cdk/cities/begles.json) fournit le bucket S3 existant au CDK et au contrôle post-déploiement.
+- **Maintenance.** [`scripts/`](scripts/) regroupe les outils de backfill, restauration et corrections ponctuelles. `make logs-worker` et les autres cibles `logs-*` résolvent le nom physique de la Lambda avec la configuration AWS active. `make update-data` invoque l’Orchestrator réel et requiert l’autorisation d’intervention.
+- **Diagnostics.** `scripts/localtest/run_worker_factcheck.py` lit la clé Worker dans AWS et lance des essais Gemini en local. `go run . article` et `go run . newsletter` sont également des essais Gemini réels. L’aperçu `newsletter-test --fixture` est le chemin local sans appel externe.
+- **Régressions et archives.** Le [corpus Worker](lambdas/worker/corpus/README.md) contient les quatre cas PDF exécutés hors ligne. Les prototypes, protocoles, résultats et anciens bancs sont dans l’[archive Gemini](docs/archive/gemini-2026-11/README.md). Le [rapport d’inventaire](docs/AUDIT_INVENTAIRE_CODE_2026-11-29.md) décrit l’état antérieur au rangement, et l’[analyse des reprises](ARCHITECTURE.md#5-reprises-et-blocages-à-traiter) décrit les améliorations proposées.
 
 ### Pilote sur une séance en mode brouillon
 
@@ -77,7 +81,7 @@ Le pilote réussit si le manifeste correspond aux PDF comptés, si le conseil es
 
 Les trois modes Lambda requièrent le droit `lambda:InvokeFunction` sur la fonction concernée. Tout envoi ultérieur du brouillon de production reste soumis à la [confirmation distincte](#validation-manuelle-de-la-newsletter). Le détail des contrôles qualité et du pipeline figure dans [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Pour envoyer **depuis la Lambda AWS**, ouvrir la console AWS en région `eu-west-3`, puis **Lambda → WatchdogStack-NotifierDFD80165-4yUPPY2Vg3Gb → Test**. Créer un événement de test nommé `newsletter-liste-3` avec ce JSON, puis cliquer sur **Test** :
+Pour envoyer **depuis la Lambda AWS**, ouvrir la console AWS en région `eu-west-3`, puis **Lambda → fonction `WatchdogStack-Notifier…` → Test**. Créer un événement de test nommé `newsletter-liste-3` avec ce JSON, puis cliquer sur **Test** :
 
 ```json
 {
@@ -119,8 +123,7 @@ Depuis la racine, afficher le sujet, la source municipale et les paramètres val
 ```bash
 cd scripts/localtest
 AWS_PROFILE=watchdog-admin AWS_REGION=eu-west-3 go run . newsletter-test --council-id '<ID_DU_CONSEIL>'
-BREVO_API_KEY='<CLE_LOCALE>' go run . newsletter-test --fixture fixtures/approved_council_2026-06-22.json --template-file ../../docs/email-templates/brevo_template_v2.html --send --confirm-list-id 3
-BREVO_API_KEY='<CLE_LOCALE>' go run . newsletter-test --fixture fixtures/approved_council_2026-06-22.json --template-file ../../docs/email-templates/brevo_template_v3.html --send --confirm-list-id 3
+BREVO_API_KEY='<CLE_LOCALE>' go run . newsletter-test --fixture fixtures/approved_council_2026-06-22.json --template-file ../../docs/email-templates/brevo_template_active_7.html --send --confirm-list-id 3
 ```
 
 La lecture par `--council-id` exige les droits `dynamodb:GetItem` sur `watchdog-councils` ; `--fixture` fonctionne hors ligne jusqu'à l'envoi. `BREVO_NEWSLETTER_TEMPLATE_ID` et `SENDER_EMAIL` peuvent être définis si le déploiement utilise des valeurs différentes. L'essai sans `--send` n'appelle pas Brevo ; chaque commande avec `--send` crée et envoie une vraie campagne à la liste #3. Si Brevo retourne une erreur après la création, vérifier le statut de la campagne indiquée avant de relancer la commande.

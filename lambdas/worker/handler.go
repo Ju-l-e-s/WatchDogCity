@@ -21,7 +21,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
-	awslambda "github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/watchdog/shared"
 )
 
@@ -31,13 +30,8 @@ type DynamoDBAPI interface {
 	TransactWriteItems(ctx context.Context, params *dynamodb.TransactWriteItemsInput, optFns ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
 }
 
-type LambdaAPI interface {
-	Invoke(ctx context.Context, params *awslambda.InvokeInput, optFns ...func(*awslambda.Options)) (*awslambda.InvokeOutput, error)
-}
-
 type WorkerHandler struct {
-	ddb    DynamoDBAPI
-	lambda LambdaAPI
+	ddb DynamoDBAPI
 }
 
 type SQSPayload struct {

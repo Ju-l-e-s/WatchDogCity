@@ -5,6 +5,9 @@ lambdas/publisher/publisher
 lambdas/subscriber/subscriber
 lambdas/notifier/notifier
 lambdas/contact/contact
+lambdas/validator/validator
+lambdas/confirmer/confirmer
+lambdas/confirmer/subscriber
 response.json
 
 # AWS CDK

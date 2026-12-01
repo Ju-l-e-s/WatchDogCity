@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/stretchr/testify/require"
+	"github.com/watchdog/shared"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestHoldoutAuditOnly(t *testing.T) {
+	dir := os.Getenv("HOLDOUT_RENDER_DIR")
+	require.NotEmpty(t, dir)
+	files, err := filepath.Glob(dir + "/H??.txt")
+	require.NoError(t, err)
+	require.Len(t, files, 7)
+	for _, p := range files {
+		text, err := os.ReadFile(p)
+		require.NoError(t, err)
+		s := pdfTextSample{text: string(text)}
+		s.Pages = strings.Count(s.text, "=== Page physique ")
+		regions, err := sourceRegions(s)
+		require.NoError(t, err)
+		tables, images, items := 0, 0, 0
+		var issues []string
+		var report passageReport
+		for i, r := range regions {
+			if strings.HasPrefix(r.Heading, "Tableau ") {
+				tables++
+			}
+			if strings.Contains(r.Heading, "zone(s) image") {
+				images++
+			}
+			if r.tableIssue != "" {
+				issues = append(issues, fmt.Sprintf("p%d %s", r.Page, r.tableIssue))
+			}
+			items += len(r.table)
+			if len(r.table) > 0 {
+				t.Log(filepath.Base(p), r.Page, tableLocators(r))
+			}
+			report.Passages = append(report.Passages, passageLine{Region: new(i), Section: r.Heading, Secondary: "Examen déclaré sans fait supplémentaire."})
+		}
+		t.Logf("%s pages=%d regions=%d tableaux=%d repères_image=%d éléments=%d ambiguïtés=%v verdict_table_si_silence=%v", filepath.Base(p), s.Pages, len(regions), tables, images, items, issues, checkTableCoverage(regions, report, nil))
+		id := strings.TrimSuffix(filepath.Base(p), ".txt")
+		if id != "H01" && id != "H07" {
+			continue
+		}
+		s.ID = id
+		root := "corpus/holdout-01/"
+		s.pdf, err = os.ReadFile(root + id + ".pdf")
+		require.NoError(t, err)
+		s.SHA256 = digest(s.pdf)
+		data, err := os.ReadFile(root + id + "-temoin-local.json")
+		require.NoError(t, err)
+		target := map[string]string{"H01": "ligne-10", "H07": "tarif-4"}[id]
+		for _, remove := range []bool{false, true} {
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(data, &fields))
+			if remove {
+				fields["critical_facts"] = slices.DeleteFunc(fields["critical_facts"].([]any), func(x any) bool { return x.(map[string]any)["id"] == target })
+			}
+			raw, err := json.Marshal(fields)
+			require.NoError(t, err)
+			r, err := validatePDFExtraction(factCheckResponse(string(raw)), s.pdf)
+			require.NoError(t, err)
+			c := passageCase{sample: s, candidate: r, regions: regions, variant: "control", target: r.CriticalFacts[0]}
+			review := c.replay(t)
+			resp, err := json.Marshal(review)
+			require.NoError(t, err)
+			_, err = previewPassages(context.Background(), s, r, regions, string(resp))
+			verdict := err
+			noTable := slices.Clone(regions)
+			for i := range noTable {
+				noTable[i].table = nil
+				noTable[i].tableIssue = ""
+			}
+			_, err = previewPassages(context.Background(), s, r, noTable, string(resp))
+			require.NoError(t, err)
+			if remove {
+				contents, e := passageContents(s, r, regions)
+				require.NoError(t, e)
+				numbers := map[string]string{"H01": `27[ .,  ]?636[., ]?94`, "H07": `115[ .,  ]?50`}
+				for _, part := range contents[0].Parts {
+					require.False(t, regexp.MustCompile(numbers[id]).MatchString(part.Text), "cible dans le texte transmis")
+				}
+			}
+			t.Logf("heldout %s omission=%v décision=%v sans contrôle des cellules=%v", id, remove, verdict, err)
+		}
+
+	}
+	for _, c := range makePassageCases(t) {
+		if c.variant != "control" {
+			continue
+		}
+		if c.sample.ID[:3] != "D10" && c.sample.ID[:3] != "D09" {
+			continue
+		}
+		r := *c.candidate
+		r.CriticalFacts = slices.Clone(r.CriticalFacts)
+		var split shared.SourceFact
+		for i := range r.CriticalFacts {
+			f := &r.CriticalFacts[i]
+			switch f.ID {
+			case "D10-cp-total":
+				split = shared.SourceFact{ID: "annexe-repartition", Kind: "OTHER", Audience: "ARTICLE", Status: "CONSTATE", Label: "Le tableau distingue le total de la répartition des CP en DM1 des crédits ouverts.", Evidence: f.Evidence}
+				split.Evidence.Excerpt = "Réajustement Répartition des CP 2026_DM1"
+				f.Evidence.Excerpt = "- 1,200,000 €"
+			case "D09-investissement":
+				split = *f
+				split.ID = "recettes-investissement"
+				f.Label = "Variation des dépenses d’investissement"
+				split.Label = "Variation des recettes d’investissement"
+				f.Evidence.Cell = "Total Dépenses d'investissement / Total DM1"
+				f.Evidence.Excerpt = "Total Dépenses d'investissement | -1 102 550,42"
+				split.Evidence.Cell = "Total Recettes d'investissement / Total DM1"
+				split.Evidence.Excerpt = "Total Recettes d'investissement | -1 102 550,42"
+			}
+		}
+		r.CriticalFacts = append(r.CriticalFacts, split)
+		packet := *r.SourceFacts
+		packet.Facts = r.CriticalFacts
+		r.SourceFacts = &packet
+		require.NoError(t, validateCriticalFacts(&r))
+		require.NoError(t, validateGeminiResult(&r))
+		c.candidate = &r
+		report := c.replay(t)
+		raw, err := json.Marshal(report)
+		require.NoError(t, err)
+		_, err = previewPassages(context.Background(), c.sample, &r, c.regions, string(raw))
+		t.Logf("joint %s candidates=%d decision=%v", c.sample.ID, len(r.CriticalFacts), err)
+	}
+}

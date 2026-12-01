@@ -86,7 +86,7 @@ graph TD
    - **Déploiement en 3 phases sécurisées (Pipeline de déploiement CDK)** :
      - *Phase 1 (Assets statiques)* : Déploiement des images et polices dans le bucket S3 avec un header Cache-Control agressif (`immutable, max-age=31536000`), sans invalidation CloudFront (les fichiers ont des noms uniques).
      - *Phase 2 (Configuration HTML/JS/CSS)* : Déploiement des pages et scripts du site avec un header `no-cache` et invalidation chirurgicale de CloudFront pour ces fichiers précis.
-     - *Phase 3 (Données data.json)* : Déploiement du fichier de données avec header `no-cache` et invalidation CloudFront pour `/data.json`.
+     - *Données `data.json`* : Le Publisher écrit cet objet, avec revalidation après 60 secondes. Les déploiements du frontend le préservent.
      - *Ordonnancement* : Les déploiements sont chaînés via `add_dependency` pour s'assurer que les assets statiques soient déjà présents sur S3 avant que le HTML et le JS ne soient poussés et invalidés.
 
 ---
@@ -156,7 +156,7 @@ Le pipeline de données respecte les principes d'asynchronisme, de découplage e
    - S'il y a quarantaine (verdict invalide) et que le compteur d'essais est inférieur à la limite, il déclenche un auto-nettoyage (effacement des délibérations corrompues et ré-enfilement des PDF dans SQS pour ré-analyse).
    - Si le conseil est validé, il génère le contenu de la newsletter via **Gemini 2.5 Pro** à partir de champs sélectionnés, dont le résumé et les impacts rédigés par le Worker, stocke le JSON final dans le conseil, passe l'état à `APPROVED`, puis invoque les Lambdas **Publisher** et **Notifier**.
 7. **Diffusion Web & Email** :
-   - Le **Publisher** compile le fichier `data.json` regroupant uniquement les conseils `APPROVED`, l'envoie sur S3 et invalide CloudFront.
+   - Le **Publisher** compile le fichier `data.json` regroupant uniquement les conseils `APPROVED`, l’écrit sur S3 avec un délai de revalidation de 60 secondes.
    - Le **Notifier** récupère les paramètres de la newsletter pré-générés par le Validator, crée la campagne d'emailing sur **Brevo**, l'envoie à la liste de diffusion et consigne `newsletter_sent_at` dans DynamoDB.
 
 ### 3.2 Communication Asynchrone via SQS (Découplage)

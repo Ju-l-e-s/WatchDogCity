@@ -1,0 +1,40 @@
+{
+  "kind": "synthetic",
+  "documents": {
+    "D10-2026_128.pdf": {
+      "file": "pilot-2026-11/D10-2026_128.synthetic.pdf",
+      "pages": 4,
+      "source_url": "https://www.mairie-begles.fr/app/uploads/2026/11/D10-2026_128.pdf",
+      "source_sha256": "c83796108e73a8366f53542a4cb6e855b679b6a5ae57f14cb33ae10ccb1dc985",
+      "synthetic_sha256": "4045e17f6ca9b1ef836833af2cf0dfacb8f51743c6882a9205cd93535a95e774"
+    },
+    "D09-2026_127.pdf": {
+      "file": "pilot-2026-11/D09-2026_127.synthetic.pdf",
+      "pages": 5,
+      "source_url": "https://www.mairie-begles.fr/app/uploads/2026/11/D09-2026_127.pdf",
+      "source_sha256": "f47b62183f9a7b1fbd5c399da077a8c413c45c8d12ccf282215e4944a8ff44d0",
+      "synthetic_sha256": "f280528ad1e86bb8d66c6d074a5639a6ab3552f70219e4aec6b59b47c9ab7b7f"
+    },
+    "D07-2026_125.pdf": {
+      "file": "pilot-2026-11/D07-2026_125.synthetic.pdf",
+      "pages": 3,
+      "source_url": "https://www.mairie-begles.fr/app/uploads/2026/11/D07-2026_125.pdf",
+      "source_sha256": "c9c6048b39bc17e9f9814db26dff7535d9d03b70397f79665f1b3c735acd44b2",
+      "synthetic_sha256": "d87182e3d046b299dc8e0a691c57f2fa8ad770d2a7870a8ec069388b33e4ab09"
+    },
+    "D23-2026_113.pdf": {
+      "file": "pilot-2026-11/D23-2026_113.synthetic.pdf",
+      "pages": 17,
+      "source_url": "https://www.mairie-begles.fr/app/uploads/2026/10/D23-2026_113.pdf",
+      "source_sha256": "b018c3c3e73f1143f2c33862090b1e1171145e5fe97aebcaf47beebe36ce9a3b",
+      "synthetic_sha256": "605dc6089dc88e31ee90c123b1f0154dc35a065b22665d89797fd8a48db0e6cd"
+    },
+    "D02-2026_120.pdf": {
+      "file": "funding-review/D02-2026_120.synthetic.pdf",
+      "pages": 3,
+      "source_url": "https://www.mairie-begles.fr/app/uploads/2026/11/D02-2026_120.pdf",
+      "source_sha256": "812755ed6cd00a4efbe231e3f0e94ee876f41f2033f1546f128db7309cf5d0f5",
+      "synthetic_sha256": "e75c3f66ca9e7fc641c626ba0226e4f3bae25bb6e3583439281e326024631604"
+    }
+  }
+}

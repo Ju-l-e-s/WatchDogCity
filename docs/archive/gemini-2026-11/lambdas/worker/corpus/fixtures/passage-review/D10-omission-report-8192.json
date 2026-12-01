@@ -1,0 +1,153 @@
+{
+  "checked_fields": [
+    "title",
+    "summary",
+    "topic_tag",
+    "is_substantial",
+    "acronyms",
+    "analysis_data",
+    "budget_impact",
+    "budget_type",
+    "budget_note",
+    "budget_breakdown",
+    "budget_changes",
+    "climate_impact",
+    "key_points",
+    "vote",
+    "disagreements",
+    "critical_facts"
+  ],
+  "coverage": [
+    {
+      "fact_id": "D10-vote",
+      "status": "CONFIRMED",
+      "page": 3
+    },
+    {
+      "fact_id": "D10-decision",
+      "status": "CONFIRMED",
+      "page": 4
+    },
+    {
+      "fact_id": "D10-decision-acte",
+      "status": "CONFIRMED",
+      "page": 3
+    },
+    {
+      "fact_id": "D10-ap-prevert",
+      "status": "CONFIRMED",
+      "page": 3
+    },
+    {
+      "fact_id": "D10-cp-prevert",
+      "status": "CONFIRMED",
+      "page": 4
+    },
+    {
+      "fact_id": "D10-cp-complexe",
+      "status": "CONFIRMED",
+      "page": 4
+    },
+    {
+      "fact_id": "D10-cp-prevert-columns",
+      "status": "CONFIRMED",
+      "page": 4
+    }
+  ],
+  "findings": [
+    {
+      "kind": "SOURCE_AMBIGUITY",
+      "field": "critical_facts[6]",
+      "fact_id": "D10-cp-prevert-columns",
+      "claim": "Pour Prévert, l’écart de −700 000 € entre les colonnes avant et après diffère de l’ajustement imprimé de −200 000 €",
+      "reason": "Le tableau de l'annexe présente un écart arithmétique non reconcilié : CP ouvert (BP+BS) de 7 179 457,12 € moins 200 000 € donne 6 979 457,12 €, mais la colonne CP ouvert (BP+BS+DM1) affiche 6 479 457,12 € (différence de 700 000 €).",
+      "resolution": "DISCLOSED",
+      "evidence": {
+        "page": 4,
+        "excerpt": "7,179,457.12 - 200,000 € 6,479,457.12 €",
+        "cell": "23-01 Création Groupe scolaire Prevert / CP ouvert 2026 (BP + BS) / Réajustement Répartition des CP 2026_DM1 / CP ouvert 2026 (BP + BS+ DM1)"
+      }
+    }
+  ],
+  "passages": [
+    {
+      "region": 0,
+      "section": "En-tête et convocation du conseil municipal",
+      "secondary_reason": "Formalités de convocation et liste des membres présents/excusés"
+    },
+    {
+      "region": 1,
+      "section": "Rapport de présentation et visas généraux",
+      "secondary_reason": "Exposé des motifs sur le mécanisme des AP/CP et visas juridiques"
+    },
+    {
+      "region": 2,
+      "section": "Visas et considérants relatifs aux ajustements d'AP",
+      "fact_ids": [
+        "D10-ap-prevert"
+      ]
+    },
+    {
+      "region": 3,
+      "section": "Article 1 de la délibération",
+      "fact_ids": [
+        "D10-decision-acte"
+      ]
+    },
+    {
+      "region": 4,
+      "section": "Article 2 de la délibération",
+      "secondary_reason": "Délégation d'exécution au Maire"
+    },
+    {
+      "region": 5,
+      "section": "Tableau du scrutin",
+      "fact_ids": [
+        "D10-vote"
+      ]
+    },
+    {
+      "region": 6,
+      "section": "Formule exécutoire et signatures",
+      "secondary_reason": "Mentions formelles de clôture de séance"
+    },
+    {
+      "region": 7,
+      "section": "En-tête de l'annexe",
+      "secondary_reason": "Repère précédant le titre complet de l'annexe"
+    },
+    {
+      "region": 8,
+      "section": "Titre et identification de l'exercice budgétaire de l'annexe",
+      "fact_ids": [
+        "D10-decision"
+      ]
+    },
+    {
+      "region": 9,
+      "section": "Tableau récapitulatif du bilan de gestion pluriannuelle des AP et CP",
+      "fact_ids": [
+        "D10-cp-prevert",
+        "D10-cp-complexe",
+        "D10-cp-prevert-columns"
+      ],
+      "finding_indexes": [
+        0
+      ]
+    }
+  ],
+  "prose_consistent": true,
+  "financial_checks": [
+    {
+      "field": "critical_facts[6].label",
+      "status": "SUPPORTED",
+      "evidence": [
+        {
+          "page": 4,
+          "excerpt": "7,179,457.12 - 200,000 € 6,479,457.12 €",
+          "cell": "23-01 Création Groupe scolaire Prevert / CP ouvert 2026 (BP + BS) / Réajustement Répartition des CP 2026_DM1 / CP ouvert 2026 (BP + BS+ DM1)"
+        }
+      ]
+    }
+  ]
+}

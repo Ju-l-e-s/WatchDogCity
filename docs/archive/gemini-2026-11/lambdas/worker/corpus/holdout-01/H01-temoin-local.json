@@ -1,0 +1,231 @@
+{
+  "title": "Décision modificative du budget principal",
+  "summary": "Bassan adopte les virements de crédits du budget principal 2025 en section d’investissement.",
+  "topic_tag": "Administration",
+  "is_substantial": true,
+  "analysis_data": {
+    "contexte": null,
+    "decision": "Bassan adopte les virements de crédits du budget principal 2025 en section d’investissement.",
+    "impacts": "Néant",
+    "points_debattus": null
+  },
+  "critical_facts": [
+    {
+      "id": "decision",
+      "kind": "DECISION",
+      "label": "Bassan adopte les virements de crédits du budget principal 2025 en section d’investissement.",
+      "audience": "BRIEF",
+      "status": "ADOPTE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "D'ADOPTER la décision modificative n°1 pour l'exercice 2025 du budget principal"
+      }
+    },
+    {
+      "id": "vote",
+      "kind": "VOTE",
+      "label": "Douze voix pour",
+      "audience": "BRIEF",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "par 12 voix « Pour »"
+      },
+      "vote": {
+        "for": 12,
+        "against": 0,
+        "abstain": 0
+      }
+    },
+    {
+      "id": "ligne-1",
+      "kind": "FINANCE",
+      "label": "Diminution de crédits en investissement — Avenue de Béziers - RD 39",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Avenue de Béziers - RD 39 | -30 883,06",
+        "cell": "Diminution de crédits / Avenue de Béziers - RD 39 / Budget"
+      },
+      "money": {
+        "cents": -3088306,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "COMPOSANTE"
+      }
+    },
+    {
+      "id": "ligne-2",
+      "kind": "FINANCE",
+      "label": "Diminution de crédits en investissement — Energie renouvelable et photovoltaïque",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Energie renouvelable et photovoltaïque | -40 000,00",
+        "cell": "Diminution de crédits / Energie renouvelable et photovoltaïque / Budget"
+      },
+      "money": {
+        "cents": -4000000,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "COMPOSANTE"
+      }
+    },
+    {
+      "id": "ligne-3",
+      "kind": "FINANCE",
+      "label": "Diminution de crédits en investissement — Flottes automobiles",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Flottes automobiles | -37 000,00",
+        "cell": "Diminution de crédits / Flottes automobiles / Budget"
+      },
+      "money": {
+        "cents": -3700000,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "COMPOSANTE"
+      }
+    },
+    {
+      "id": "ligne-4",
+      "kind": "FINANCE",
+      "label": "Diminution de crédits en investissement — Total diminution",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Total diminution | -107 883,06",
+        "cell": "Diminution de crédits / Total diminution / Budget"
+      },
+      "money": {
+        "cents": -10788306,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "TOTAL"
+      }
+    },
+    {
+      "id": "ligne-5",
+      "kind": "FINANCE",
+      "label": "Augmentation de crédits en investissement — Aménagement Mairie et abords - Garde corps",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Aménagement Mairie et abords - Garde corps | 520,00",
+        "cell": "Augmentation de crédits / Aménagement Mairie et abords - Garde corps / Budget"
+      },
+      "money": {
+        "cents": 52000,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "COMPOSANTE"
+      }
+    },
+    {
+      "id": "ligne-6",
+      "kind": "FINANCE",
+      "label": "Augmentation de crédits en investissement — Restaurant - travaux",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Restaurant - travaux | 135 000,00",
+        "cell": "Augmentation de crédits / Restaurant - travaux / Budget"
+      },
+      "money": {
+        "cents": 13500000,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "COMPOSANTE"
+      }
+    },
+    {
+      "id": "ligne-7",
+      "kind": "FINANCE",
+      "label": "Dépenses en investissement — Total augmentation",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Total augmentation | 135 520,00",
+        "cell": "Dépenses / Total augmentation / Budget"
+      },
+      "money": {
+        "cents": 13552000,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "TOTAL"
+      }
+    },
+    {
+      "id": "ligne-8",
+      "kind": "FINANCE",
+      "label": "Recettes en investissement — Requalification centre historique",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Requalification centre historique | 15 690,50",
+        "cell": "Recettes / Requalification centre historique / Budget"
+      },
+      "money": {
+        "cents": 1569050,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "COMPOSANTE"
+      }
+    },
+    {
+      "id": "ligne-9",
+      "kind": "FINANCE",
+      "label": "Recettes en investissement — Avenue de la Garrigue",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Avenue de la Garrigue | 11 946,44",
+        "cell": "Recettes / Avenue de la Garrigue / Budget"
+      },
+      "money": {
+        "cents": 1194644,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "COMPOSANTE"
+      }
+    },
+    {
+      "id": "ligne-10",
+      "kind": "FINANCE",
+      "label": "Recettes en investissement — Total augmentation",
+      "audience": "ARTICLE",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 2,
+        "excerpt": "Total augmentation | 27 636,94",
+        "cell": "Recettes / Total augmentation / Budget"
+      },
+      "money": {
+        "cents": 2763694,
+        "period": "2025",
+        "category": "INVESTISSEMENT",
+        "role": "TOTAL"
+      }
+    }
+  ],
+  "vote": {
+    "has_vote": true,
+    "pour": 12,
+    "contre": 0,
+    "abstention": 0
+  },
+  "climate_impact": "neutre",
+  "budget_impact": 0,
+  "budget_type": "AUCUN",
+  "budget_note": ""
+}

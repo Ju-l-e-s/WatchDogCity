@@ -1,63 +1,11 @@
-# Gold Corpus — Deliberation Extraction Accuracy
+# Corpus de régression du Worker
 
-Hand-annotated ground truth for Gemini extraction quality regression testing.
+`make test` exécute les tests du Worker avec des réponses simulées et des traces déjà enregistrées. Les fixtures PDF publiques sont synthétiques et portent ce marquage dans chaque page. Elles peuvent être regénérées à partir des extraits revus avec `python3 lambdas/worker/corpus/make_public_fixtures.py` depuis la racine.
 
-## Purpose
+| Données | Exercices hors ligne |
+|---|---|
+| [Manifeste des fixtures synthétiques](fixtures/public-manifest.json) | Les cinq cas D02, D07, D09, D10 et D23 conservent les extraits, pages et valeurs utiles. Le manifeste sépare les URL et SHA-256 des PDF sources des SHA-256 des fixtures. |
+| `pilot_2026-11.json`, `pilot_2026-11_baseline.json`, `pilot_2026-11_second.json` | Annotations du corpus historique et réponses archivées. Les tests rejouent la projection, les votes, les omissions et une sortie tronquée. |
+| `fixtures/funding-review/` | Revue d’une convention complète, récupération de clause littérale, refus des rattachements erronés et échéance non établie. |
 
-Any prompt or model change must be measured against a held-out corpus of real
-PDFs. Without this, prompt edits are blind — accuracy can regress silently and
-the only signal is user complaint.
-
-## Layout
-
-```
-corpus/
-├── README.md              ← this file
-├── manifest.json          ← list of fixtures + their expected fields
-└── fixtures/
-    └── <slug>/
-        ├── source.pdf     ← original PDF (committed binary, tracked by git)
-        └── expected.json  ← ground-truth fields (hand-annotated)
-```
-
-## Adding a fixture
-
-1. Pick a representative deliberation PDF from production data.
-2. Drop the PDF in `fixtures/<slug>/source.pdf` (lowercase kebab-case slug).
-3. Hand-annotate `fixtures/<slug>/expected.json`. Only annotate fields you
-   are willing to enforce — leave the rest absent.
-4. Append to `manifest.json`:
-   ```json
-   { "slug": "vote-budget-primitif-2026", "tags": ["budget", "high-value"] }
-   ```
-5. Run `go test -tags=corpus -run TestCorpusAccuracy ./...` to verify.
-
-## Expected fields (subset of GeminiResult)
-
-```jsonc
-{
-  "title_contains": ["Budget primitif"],          // substring match, all required
-  "topic_tag": "Budget",                            // exact enum match
-  "budget_type": "DÉPENSE",                         // exact enum match
-  "budget_impact_min": 1000000,                     // tolerance ranges
-  "budget_impact_max": 5000000,
-  "climate_impact": "neutre",
-  "has_vote": true,
-  "is_substantial": true,
-  "impacts_is_neant": false,                        // analysis_data.impacts == "Néant"
-  "min_breakdown_items": 5                          // budget_breakdown length lower bound
-}
-```
-
-## Why not assert exact text?
-
-Gemini summary / context output is stochastic even at temperature 0. Asserting
-exact strings produces a brittle test that flips with every model upgrade. The
-corpus enforces **structural and numeric** invariants (enum membership, budget
-range, breakdown count) which are the high-signal failure modes.
-
-## Cost
-
-Each test run = 1 Gemini call per fixture. Set `GEMINI_API_KEY` and run
-explicitly with `-tags=corpus`. CI does **not** run this suite by default —
-it's an opt-in tool for prompt / model migrations.
+Les tests de projection lisent les journaux natif et texte dans l’[archive Gemini](../../../docs/archive/gemini-2026-11/README.md). Ils n’évaluent pas le rendu d’un scan réel. Le rejeu historique exact requiert les originaux vérifiés hors dépôt et suit les instructions de l’archive.

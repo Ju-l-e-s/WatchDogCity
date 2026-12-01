@@ -63,30 +63,25 @@ deploy: preflight build
 
 # --- Tests & Diagnostics ---
 test:
-	@for dir in lambdas/*/ ; do \
+	@for dir in lambdas/*/ scripts/localtest/ ; do \
 		if [ -f "$${dir}go.mod" ]; then \
 			echo "Testing $$dir..." ; \
-			(cd $$dir && go test -race ./...) || exit $$?; \
+			(cd $$dir && env -u WATCHDOG_LIVE_FACTCHECK -u WATCHDOG_LIVE_RECENT_COUNCIL \
+				-u WATCHDOG_GEMINI_EVAL go test -race ./...) || exit $$?; \
 		fi \
 	done
 
-logs-orchestrator:
-	aws logs tail /aws/lambda/WatchdogStack-Orchestrator --follow
+LOG_TARGETS = logs-orchestrator logs-worker logs-publisher logs-notifier logs-validator logs-aggregator
 
-logs-worker:
-	aws logs tail /aws/lambda/WatchdogStack-Worker --follow
-
-logs-publisher:
-	aws logs tail /aws/lambda/WatchdogStack-Publisher --follow
-
-logs-notifier:
-	aws logs tail /aws/lambda/WatchdogStack-Notifier --follow
-
-logs-validator:
-	aws logs tail /aws/lambda/WatchdogStack-Validator --follow
-
-logs-aggregator:
-	aws logs tail /aws/lambda/WatchdogStack-Aggregator --follow
+$(LOG_TARGETS): logs-%:
+	@component=$$(printf '%s' "$*" | awk '{print toupper(substr($$0, 1, 1)) substr($$0, 2)}') && \
+	function_name=$$(aws lambda list-functions \
+		--query "Functions[?starts_with(FunctionName, 'WatchdogStack-$$component')].FunctionName" --output text) && \
+	set -- $$function_name && \
+	if [ "$$#" -ne 1 ] || [ "$$1" = "None" ]; then \
+		echo "Expected one WatchdogStack function for $$component" >&2; exit 1; \
+	fi && \
+	aws logs tail "/aws/lambda/$$1" --follow
 
 update-data:
 	aws lambda invoke --function-name $$(aws lambda list-functions --query "Functions[?contains(FunctionName, 'Orchestrator')].FunctionName" --output text | head -n 1) response.json

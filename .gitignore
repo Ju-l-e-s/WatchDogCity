@@ -5,6 +5,9 @@ lambdas/publisher/publisher
 lambdas/subscriber/subscriber
 lambdas/notifier/notifier
 lambdas/contact/contact
+lambdas/validator/validator
+lambdas/confirmer/confirmer
+lambdas/confirmer/subscriber
 response.json
 
 # AWS CDK
@@ -42,3 +45,9 @@ response_*.json
 publisher_*.json
 /scripts/localtest/output/newsletter_*.json
 /scripts/localtest/output/newsletter_*.html
+
+
+# Fixtures publiques générées à partir d’extraits vérifiés.
+lambdas/worker/corpus/**/*.pdf
+!lambdas/worker/corpus/**/*.synthetic.pdf
+docs/archive/gemini-2026-11/**/*.pdf

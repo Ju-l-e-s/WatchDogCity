@@ -1,0 +1,104 @@
+{
+  "acronyms": null,
+  "analysis_data": {
+    "contexte": null,
+    "decision": "Le conseil adopte la décision modificative n°1 du budget 2026, chapitre par chapitre.",
+    "impacts": "Néant",
+    "points_debattus": null
+  },
+  "budget_breakdown": null,
+  "budget_changes": null,
+  "budget_impact": 0,
+  "budget_note": "",
+  "budget_type": "AUCUN",
+  "climate_impact": "neutre",
+  "critical_facts": [
+    {
+      "id": "D09-vote",
+      "kind": "VOTE",
+      "audience": "BRIEF",
+      "label": "Vote du conseil",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 5,
+        "excerpt": "VOTANTS : 39 | Pour 30 | Contre 9",
+        "cell": "VOTANTS / VOIX"
+      },
+      "vote": {
+        "for": 30,
+        "against": 9,
+        "abstain": 0
+      }
+    },
+    {
+      "id": "D09-date",
+      "kind": "DATE",
+      "audience": "SITE",
+      "label": "Délibération du 16 novembre 2026",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 5,
+        "excerpt": "Fait et délibéré le 16 novembre 2026"
+      }
+    },
+    {
+      "id": "D09-decision-acte",
+      "kind": "DECISION",
+      "audience": "BRIEF",
+      "label": "Le conseil adopte la décision modificative n°1 du budget 2026, chapitre par chapitre",
+      "status": "ADOPTE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "D’adopter la décision modificative N°1 de l’exercice 2026 chapitre par chapitre, en fonctionnement et en investissement"
+      }
+    },
+    {
+      "id": "D09-investissement",
+      "kind": "FINANCE",
+      "audience": "SITE",
+      "label": "Variation des dépenses et recettes d’investissement",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 3,
+        "excerpt": "Total Dépenses d'investissement | -1 102 550,42 ; Total Recettes d'investissement | -1 102 550,42",
+        "cell": "Total Dépenses d'investissement / Total Recettes d'investissement — Total DM1"
+      },
+      "money": {
+        "cents": -110255042,
+        "category": "INVESTISSEMENT",
+        "role": "TOTAL",
+        "period": "2026"
+      }
+    },
+    {
+      "id": "D09-fonctionnement",
+      "kind": "FINANCE",
+      "audience": "ARTICLE",
+      "label": "Variation des dépenses et recettes de fonctionnement",
+      "status": "CONSTATE",
+      "evidence": {
+        "page": 4,
+        "excerpt": "Total Dépenses de fonctionnement | 233 364,06 ; Total Recettes de fonctionnement | 233 364,06",
+        "cell": "Total Dépenses de fonctionnement / Total Recettes de fonctionnement — Total DM1"
+      },
+      "money": {
+        "cents": 23336406,
+        "category": "FONCTIONNEMENT",
+        "role": "TOTAL",
+        "period": "2026"
+      }
+    }
+  ],
+  "disagreements": null,
+  "is_substantial": false,
+  "key_points": null,
+  "summary": "Le conseil adopte la décision modificative n°1 du budget 2026, chapitre par chapitre.",
+  "title": "Modification du budget communal 2026",
+  "topic_tag": "Administration",
+  "vote": {
+    "has_vote": true,
+    "pour": 30,
+    "contre": 9,
+    "abstention": 0
+  }
+}

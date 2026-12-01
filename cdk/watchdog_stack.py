@@ -1,4 +1,6 @@
+import json
 import os
+from pathlib import Path
 from aws_cdk import (
     Stack, Duration, RemovalPolicy, CfnOutput,
     aws_dynamodb as dynamodb,
@@ -72,7 +74,8 @@ class WatchdogStack(Stack):
         # On référence le bucket existant pour ne pas perdre les données.
         # Les sécurités (versioning, lifecycle, encryption) sont appliquées
         # directement sur le bucket via AWS CLI — voir docs/secure-bucket.sh
-        historical_bucket_name = "watchdogstack-websitebucket75c24d94-clsmaf2ocvxq"
+        city_config = Path(__file__).with_name("cities") / "begles.json"
+        historical_bucket_name = json.loads(city_config.read_text(encoding="utf-8"))["aws"]["existing_s3_bucket"]
         website_bucket = s3.Bucket.from_bucket_name(
             self, "WebsiteBucket",
             historical_bucket_name
@@ -133,13 +136,9 @@ class WatchdogStack(Stack):
         newsletter_fact_check_model = os.environ.get("GEMINI_NEWSLETTER_VERIFY_MODEL") or "gemini-3.8-flash"
 
         # ── Lambda common config ──────────────────────────────────────────
-        common_env = {
+        council_data_env = {
             "COUNCILS_TABLE": councils_table.table_name,
             "DELIBERATIONS_TABLE": deliberations_table.table_name,
-            "SUBSCRIBERS_TABLE": subscribers_table.table_name,
-            "PDF_QUEUE_URL": pdf_queue.queue_url,
-            "WEBSITE_BUCKET": website_bucket.bucket_name,
-            "GEMINI_API_KEY": gemini_api_key,
         }
 
         # ── Lambda: Orchestrator ──────────────────────────────────────────
@@ -151,7 +150,7 @@ class WatchdogStack(Stack):
             code=lambda_.Code.from_asset("../dist/orchestrator.zip"),
             timeout=Duration.minutes(3),
             log_retention=logs.RetentionDays.TWO_WEEKS,
-            environment=common_env,
+            environment={**council_data_env, "PDF_QUEUE_URL": pdf_queue.queue_url},
         )
         councils_table.grant(orchestrator, "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem")
         deliberations_table.grant(orchestrator, "dynamodb:Query")
@@ -168,7 +167,8 @@ class WatchdogStack(Stack):
             memory_size=512,
             log_retention=logs.RetentionDays.TWO_WEEKS,
             environment={
-                **common_env,
+                **council_data_env,
+                "GEMINI_API_KEY": gemini_api_key,
                 "GEMINI_MODEL": worker_model,
                 "GEMINI_FACT_CHECK_MODEL": pdf_fact_check_model,
             },
@@ -190,21 +190,11 @@ class WatchdogStack(Stack):
             code=lambda_.Code.from_asset("../dist/publisher.zip"),
             timeout=Duration.minutes(5),
             log_retention=logs.RetentionDays.TWO_WEEKS,
-            environment={
-                **common_env,
-                "FROM_EMAIL": "watchdog@begles.citoyen",
-                "SITE_URL": f"https://{distribution.distribution_domain_name}",
-                "CLOUDFRONT_DISTRIBUTION_ID": distribution.distribution_id,
-            },
+            environment={**council_data_env, "WEBSITE_BUCKET": website_bucket.bucket_name},
         )
         councils_table.grant(publisher, "dynamodb:Scan", "dynamodb:GetItem", "dynamodb:UpdateItem")
         deliberations_table.grant_read_data(publisher)
-        subscribers_table.grant_read_data(publisher)
         website_bucket.grant_put(publisher)
-        publisher.add_to_role_policy(iam.PolicyStatement(
-            actions=["ses:SendEmail", "cloudfront:CreateInvalidation"],
-            resources=["*"],
-        ))
         publisher.grant_invoke(orchestrator)
         orchestrator.add_environment("PUBLISHER_FUNCTION_NAME", publisher.function_name)
 
@@ -218,10 +208,7 @@ class WatchdogStack(Stack):
             code=lambda_.Code.from_asset("../dist/aggregator.zip"),
             timeout=Duration.minutes(5),
             log_retention=logs.RetentionDays.TWO_WEEKS,
-            environment={
-                **common_env,
-                # VALIDATOR_FUNCTION_NAME wired below after validator is defined
-            },
+            environment=council_data_env,
         )
         aggregator.add_event_source(lambda_events.DynamoEventSource(
             deliberations_table,
@@ -257,10 +244,6 @@ class WatchdogStack(Stack):
         deliberations_table.grant(validator, "dynamodb:Query", "dynamodb:Scan")
         publisher.grant_invoke(validator)
         # notifier.grant_invoke(validator) added after notifier is defined
-        # Worker routes completions through QC gateway
-        validator.grant_invoke(worker)
-        worker.add_environment("VALIDATOR_FUNCTION_NAME", validator.function_name)
-
         # Aggregator routes completions through QC gateway
         validator.grant_invoke(aggregator)
         aggregator.add_environment("VALIDATOR_FUNCTION_NAME", validator.function_name)
@@ -322,7 +305,7 @@ class WatchdogStack(Stack):
             evaluation_periods=1,
             comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
             treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
-            alarm_description="PDF DLQ non-empty: at least one PDF processing failed after 3 retries.",
+            alarm_description="PDF DLQ non-empty: a message exceeded the PDF queue receive limit.",
         ).add_alarm_action(cw_actions.SnsAction(notifier_dlq_alarm_topic))
 
         newsletter_releases = dynamodb.Table(
@@ -368,10 +351,6 @@ class WatchdogStack(Stack):
             log_retention=logs.RetentionDays.TWO_WEEKS,
             environment={
                 "COUNCILS_TABLE": councils_table.table_name,
-                "DELIBERATIONS_TABLE": deliberations_table.table_name,
-                "GEMINI_API_KEY": gemini_api_key,
-                "GEMINI_MODEL": validator_gemini_model,
-                "GEMINI_FACT_CHECK_MODEL": newsletter_fact_check_model,
                 "BREVO_API_KEY": mail_api_key,
                 "BREVO_NEWSLETTER_TEMPLATE_ID": brevo_newsletter_template_id,
                 "BREVO_LIST_ID": brevo_list_id,
@@ -382,8 +361,7 @@ class WatchdogStack(Stack):
         )
         # Notifier needs write access to councils to mark newsletter_sent_at
         # for idempotence (prevents duplicate sends on retry / re-aggregation).
-        councils_table.grant(notifier, "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Scan")
-        deliberations_table.grant_read_data(notifier)
+        councils_table.grant(notifier, "dynamodb:GetItem", "dynamodb:UpdateItem")
         newsletter_releases.grant(notifier, "dynamodb:GetItem")
         # Wire validator → notifier now that notifier is defined.
         notifier.grant_invoke(validator)
@@ -587,7 +565,7 @@ class WatchdogStack(Stack):
             )
         )
 
-        # ── EventBridge: Daily trigger (Mon-Fri at 18:00 Paris / 16:00 UTC) ───
+        # ── EventBridge: Daily trigger (Mon-Fri at 16:00 UTC) ───
         events.Rule(
             self, "DailyTrigger",
             schedule=events.Schedule.cron(week_day="MON-FRI", hour="16", minute="0"),

@@ -22,11 +22,18 @@ func nonUnanimousNewsletterItem(d ColdDeliberation) bool {
 		(d.Abstention != nil && *d.Abstention > 0 && d.HasDisagreement)
 }
 
+// Keep the reviewed audience intact. Without a scalar, the public amounts
+// and their linked conditions carry the financial meaning in every format.
+func requiredInBrief(f SourceFact, multiple bool) bool {
+	return f.Audience == "BRIEF" || (multiple && f.Audience != "EXTRACTION" && (f.Money != nil || f.FinancialFactID != ""))
+}
+
 func newsletterFactLines(d ColdDeliberation, section string) []string {
 	var lines []string
 	if d.SourceFacts.Reviewed() {
+		multiple := d.multipleAmounts()
 		for _, fact := range d.SourceFacts.Facts {
-			if fact.Audience == "BRIEF" || (section != "briefs" && fact.Audience == "ARTICLE") {
+			if requiredInBrief(fact, multiple) || (section != "briefs" && fact.Audience == "ARTICLE") {
 				lines = append(lines, fact.Text())
 			}
 		}
@@ -65,10 +72,11 @@ func reviewedBrief(d ColdDeliberation) (string, bool) {
 	if !d.SourceFacts.Reviewed() {
 		return "", false
 	}
+	multiple := d.multipleAmounts()
 	required := make(map[string]SourceFact)
 	var hasDecision bool
 	for _, f := range d.SourceFacts.Facts {
-		if f.Audience == "BRIEF" {
+		if requiredInBrief(f, multiple) {
 			required[f.ID] = f
 			hasDecision = hasDecision || f.Kind == "DECISION"
 		}
@@ -82,7 +90,7 @@ func reviewedBrief(d ColdDeliberation) (string, bool) {
 	for _, f := range d.SourceFacts.Facts {
 		line, isTotal := groups[f.ID]
 		if !isTotal {
-			if f.Audience != "BRIEF" || grouped[f.ID] {
+			if !requiredInBrief(f, multiple) || grouped[f.ID] {
 				continue
 			}
 			line = f.Text()

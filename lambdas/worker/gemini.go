@@ -291,11 +291,14 @@ func validatePDFExtraction(resp *genai.GenerateContentResponse, pdfBytes []byte)
 	if err := validateCriticalFacts(result); err != nil {
 		return nil, fmt.Errorf("validate Gemini source facts: %w", err)
 	}
+	originalImpact, originalType := result.BudgetImpact, result.BudgetType
 	originalBudgetNote := strings.TrimSpace(result.BudgetNote)
 	if err := projectBudgetNote(result); err != nil {
 		return nil, err
 	}
-	if originalBudgetNote != strings.TrimSpace(result.BudgetNote) {
+	if originalImpact != result.BudgetImpact {
+		result.budgetNoteBeforeProjection = fmt.Sprintf("%s %d € — %s", originalType, originalImpact, originalBudgetNote)
+	} else if originalBudgetNote != strings.TrimSpace(result.BudgetNote) {
 		result.budgetNoteBeforeProjection = originalBudgetNote
 	}
 	if err := validateGeminiResult(result); err != nil {

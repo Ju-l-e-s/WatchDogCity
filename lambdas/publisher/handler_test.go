@@ -300,3 +300,24 @@ func TestPublicationAckRequiresUploadedCouncil(t *testing.T) {
 	require.Equal(t, "REMOVE qc_publish_pending", *ack.UpdateExpression)
 	require.Equal(t, "qc_status = :approved", *ack.ConditionExpression)
 }
+
+func TestPublishSeparateAmountsOnlyAfterReview(t *testing.T) {
+	source := &shared.SourceFacts{Version: shared.SourceFactsVersion, ProofStatus: shared.ProofStructural,
+		PDFSHA256: strings.Repeat("a", 64), ReviewedPayloadSHA256: strings.Repeat("b", 64)}
+	for i, label := range []string{"Investissement", "Fonctionnement", "Hausse en investissement", "Hausse en fonctionnement"} {
+		source.Facts = append(source.Facts, shared.SourceFact{Kind: "FINANCE", Audience: "SITE", Label: label,
+			Evidence: shared.PDFPassage{Page: i + 1, Excerpt: label}, Money: &shared.SourceMoney{Role: "MONTANT", Cents: new(int64(i+1) * 101)}})
+	}
+	require.False(t, source.MultipleAmounts())
+	source.ProofStatus = shared.ProofModelReviewed
+	output, err := buildDataJSON(context.Background(), nil, []CouncilRecord{{CouncilID: "C", Date: "2026-01-01", Category: "Conseil municipal"}}, map[string][]DeliberationRecord{"C": {{ID: "test.pdf", BudgetType: "AUCUN", SourceFacts: source}}})
+	require.NoError(t, err)
+	got := output.Councils[0].Deliberations[0]
+	require.True(t, got.MultipleAmounts)
+	require.Zero(t, got.BudgetImpact)
+	require.Len(t, got.EssentialFacts, 4)
+	for i, f := range source.Facts {
+		require.Equal(t, f.Text(), got.EssentialFacts[i].Text)
+		require.Equal(t, i+1, got.EssentialFacts[i].Page)
+	}
+}

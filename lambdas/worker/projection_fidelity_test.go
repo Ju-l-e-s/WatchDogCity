@@ -228,3 +228,59 @@ func TestProjectionValidatesFinancialLinksAndKeepsLegacyForfait(t *testing.T) {
 	condition.Kind = "DATE"
 	require.ErrorContains(t, validateCriticalFacts(reviewCandidate(amount, condition)), "financial_fact_id")
 }
+
+// Synthetic example. Annual amounts and changes are separate documentary facts.
+func TestSeparateAmountsPreserveEvidence(t *testing.T) {
+	amount := func(id, category, role, label string, cents int64) shared.SourceFact {
+		return shared.SourceFact{ID: id, Kind: "FINANCE", Status: "ADOPTE", Audience: "SITE", Label: label,
+			Evidence: shared.PDFPassage{Page: 2, Excerpt: label}, Money: &shared.SourceMoney{Category: category, Role: role, Cents: &cents, Period: "en 2027"}}
+	}
+	r := validResultFixture()
+	r.AnalysisData.Decision = new("Décision")
+	r.AnalysisData.Impacts = new("Deux sections concernées")
+	r.CriticalFacts = reviewCandidate(
+		amount("capital", "INVESTISSEMENT", "TOTAL", "Investissement", 120000),
+		amount("current", "FONCTIONNEMENT", "TOTAL", "Fonctionnement", 350000),
+		amount("change-a", "INVESTISSEMENT", "MONTANT", "Hausse en investissement", 1500),
+		amount("change-b", "FONCTIONNEMENT", "MONTANT", "Hausse en fonctionnement", 2700),
+	).CriticalFacts
+	r.BudgetImpact, r.BudgetNote = 4700, "Cumul proposé"
+	wire, err := json.Marshal(r)
+	require.NoError(t, err)
+	got, err := validatePDFExtraction(factCheckResponse(string(wire)), []byte("synthetic"))
+	require.NoError(t, err)
+	require.Zero(t, got.BudgetImpact)
+	require.Equal(t, "AUCUN", got.BudgetType)
+	require.Empty(t, got.BudgetNote)
+	require.Contains(t, got.budgetNoteBeforeProjection, "4700")
+	require.Contains(t, got.budgetNoteBeforeProjection, r.BudgetNote)
+	require.False(t, got.SourceFacts.Reviewed())
+	require.Len(t, got.SourceFacts.Facts, 5)
+	require.Equal(t, r.CriticalFacts, got.SourceFacts.Facts)
+	for _, change := range []func(*GeminiResult){
+		func(c *GeminiResult) { c.BudgetImpact++ },
+		func(c *GeminiResult) { c.BudgetImpact = 1227 }, // mixed total and variation
+		func(c *GeminiResult) { c.CriticalFacts[1].Money.Period = "en 2028" },
+		func(c *GeminiResult) { c.CriticalFacts[1].Money.Role = "PLAFOND" },
+		func(c *GeminiResult) { c.CriticalFacts[1].Status = "INCERTAIN" },
+		func(c *GeminiResult) { c.CriticalFacts[1].Evidence.Page = 0 },
+		func(c *GeminiResult) { c.CriticalFacts[1].Audience = "EXTRACTION" },
+		func(c *GeminiResult) { c.BudgetBreakdown = []BudgetBreakdownItem{{Amount: 4700}} },
+		func(c *GeminiResult) {
+			c.CriticalFacts = append(c.CriticalFacts, amount("other", "FONCTIONNEMENT", "TOTAL", "Autre", 350000))
+		},
+	} {
+		var c GeminiResult
+		require.NoError(t, json.Unmarshal(wire, &c))
+		change(&c)
+		before, _ := json.Marshal(c)
+		err := projectBudgetNote(&c)
+		require.ErrorIs(t, err, errUnmatchedBudget)
+		require.ErrorContains(t, err, "impact_eur=")
+		require.ErrorContains(t, err, "120000c INVESTISSEMENT")
+		require.NotContains(t, err.Error(), "Hausse en fonctionnement")
+		require.NotContains(t, err.Error(), c.BudgetNote)
+		after, _ := json.Marshal(c)
+		require.JSONEq(t, string(before), string(after))
+	}
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/watchdog/shared"
 )
@@ -36,12 +37,16 @@ func projectBudgetNote(r *GeminiResult) error {
 			continue
 		}
 		if primary != nil {
-			return fmt.Errorf("%w: budget_note has several possible principal amounts", errFactCheckReview)
+			return fmt.Errorf("%w: budget_note has several possible principal amounts (%s)", errFactCheckReview, budgetMismatchDetails(r, budgetType))
 		}
 		primary = f
 	}
 	if primary == nil {
-		return fmt.Errorf("%w (amount matches=%d, eligible roles=%d, matching types=0)", errUnmatchedBudget, amountMatches, roleMatches)
+		if amountMatches == 0 && budgetType == "DÉPENSE" && explainedBySeparateAmounts(r) {
+			r.BudgetImpact, r.BudgetType, r.BudgetNote = 0, "AUCUN", ""
+			return nil
+		}
+		return fmt.Errorf("%w (amount matches=%d, eligible roles=%d, matching types=0, %s)", errUnmatchedBudget, amountMatches, roleMatches, budgetMismatchDetails(r, budgetType))
 	}
 	label := map[string]string{"DÉPENSE": "Dépense", "RECETTE": "Recette", "CAUTION": "Garantie"}[budgetType]
 	switch primary.Money.Category {
@@ -73,4 +78,65 @@ func matchesBudgetType(category, budgetType string) bool {
 	default:
 		return false
 	}
+}
+
+// validateCriticalFacts has already checked IDs, evidence and links. Never infer
+// a missing total. Only discard a positive scalar explained by exactly one
+// investment/operating pair on the same basis, at the same stage and period.
+func explainedBySeparateAmounts(r *GeminiResult) bool {
+	if len(r.BudgetBreakdown) != 0 || len(r.BudgetChanges) != 0 {
+		return false
+	}
+	var amounts []*shared.SourceFact
+	matches := 0
+	for i := range r.CriticalFacts {
+		a := &r.CriticalFacts[i]
+		if a.Kind == "DISCREPANCY" || a.Status == "INCERTAIN" {
+			return false
+		}
+		x := a.Money
+		if x == nil {
+			continue
+		}
+		if !validPassage(a.Evidence) || a.Audience == "EXTRACTION" || !validCents(x.Cents) || *x.Cents == 0 ||
+			!containsValue([]string{"MONTANT", "TOTAL"}, x.Role) || len(x.TotalOf) > 0 ||
+			!containsValue([]string{"INVESTISSEMENT", "FONCTIONNEMENT"}, x.Category) {
+			return false
+		}
+		for _, b := range amounts {
+			y := b.Money
+			if x.Category == y.Category || x.Role != y.Role || a.Status != b.Status || strings.EqualFold(strings.TrimSpace(a.Label), strings.TrimSpace(b.Label)) ||
+				strings.TrimSpace(x.Period) == "" || x.Period != y.Period || x.Basis != y.Basis || *x.Cents <= 0 || *y.Cents <= 0 {
+				continue
+			}
+			if (*x.Cents+*y.Cents+50)/100 == r.BudgetImpact {
+				matches++
+			}
+		}
+		amounts = append(amounts, a)
+	}
+	return matches == 1
+}
+
+// Keep the numeric comparison in the existing rejection reason. Free text
+// (including period, basis and label) is represented only by equality groups.
+func budgetMismatchDetails(r *GeminiResult, budgetType string) string {
+	var details strings.Builder
+	fmt.Fprintf(&details, "impact_eur=%d %s breakdown=%d changes=%d", r.BudgetImpact, budgetType, len(r.BudgetBreakdown), len(r.BudgetChanges))
+	groups := map[string]int{"": 0}
+	group := func(value string) int {
+		if _, ok := groups[value]; !ok {
+			groups[value] = len(groups)
+		}
+		return groups[value]
+	}
+	for _, f := range r.CriticalFacts {
+		if f.Kind == "DISCREPANCY" || f.Status == "INCERTAIN" {
+			details.WriteString(" uncertain")
+		}
+		if m := f.Money; m != nil && m.Cents != nil {
+			fmt.Fprintf(&details, " [%dc %s %s %s %s p%d b%d l%d parts=%d]", *m.Cents, m.Category, m.Role, f.Status, f.Audience, group(m.Period), group(m.Basis), group(strings.ToLower(strings.TrimSpace(f.Label))), len(m.TotalOf))
+		}
+	}
+	return details.String()
 }

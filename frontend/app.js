@@ -152,9 +152,9 @@ function getBudgetData() {
             const impact = d.budget_impact || 0;
             const hasBreakdown = d.budget_breakdown && d.budget_breakdown.length > 0;
             
-            if (impact > 0 || hasBreakdown) {
+            if (impact > 0 || hasBreakdown || d.multiple_amounts) {
                 const isAdj = ADJUSTMENT_KEYWORDS.some(kw => titleUpper.includes(kw));
-                if (isAdj) {
+                if (isAdj && !d.multiple_amounts) {
                     adjustments.push({
                         title: d.title,
                         amount: impact || d.budget_breakdown.reduce((sum, item) => sum + (item.amount || 0), 0),
@@ -264,7 +264,7 @@ function formatBudget(val) {
 
 function renderCouncilFinanceCard(deliberations) {
     const financial = deliberations
-        .filter(d => Number.isFinite(Number(d.budget_impact)) && Number(d.budget_impact) > 0)
+        .filter(d => d.multiple_amounts || (Number.isFinite(Number(d.budget_impact)) && Number(d.budget_impact) > 0))
         .sort((a, b) => Number(b.budget_impact) - Number(a.budget_impact));
 
     if (!financial.length) {
@@ -289,7 +289,7 @@ function renderCouncilFinanceCard(deliberations) {
                         ${escapeHTML(shortTitle)}
                     </button>
                 </div>
-                <span class="text-sm sm:text-base font-black text-slate-900 whitespace-nowrap shrink-0">${formatBudget(d.budget_impact)}</span>
+                <span class="text-sm sm:text-base font-black text-slate-900 whitespace-nowrap shrink-0">${d.multiple_amounts ? 'Montants distincts' : formatBudget(d.budget_impact)}</span>
             </div>
         `;
     }).join('');
@@ -619,6 +619,8 @@ function renderDeliberationRow(e) {
     let budgetBadge = '';
     if (budgetChanges.length > 0) {
         budgetBadge = `<span class="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 ml-2 shadow-sm">↕ Budget ajusté</span>`;
+    } else if (e.multiple_amounts) {
+        budgetBadge = '<span class="text-xs font-semibold ml-2">Plusieurs montants distincts</span>';
     } else if (e.budget_impact > 0) {
         let badgeClasses = 'bg-slate-100 text-slate-700 border-slate-200';
         let icon = '💰';
@@ -759,7 +761,7 @@ function renderEssentialFacts(deliberation) {
         return `<li>${escapeHTML(f.text)} <span class="text-xs">(${page})</span></li>`;
     });
     if (!items.length) return "";
-    return `<details class="mb-6 text-sm text-slate-700"><summary class="cursor-pointer font-semibold">Faits essentiels et sources</summary><ul class="mt-3 space-y-2">${items.join("")}</ul></details>`;
+    return `<details${deliberation.multiple_amounts ? ' open' : ''} class="mb-6 text-sm text-slate-700"><summary class="cursor-pointer font-semibold">Faits essentiels et sources</summary><ul class="mt-3 space-y-2">${items.join("")}</ul></details>`;
 }
 
 function renderVoteBar(e, t, n, s) { if (null == t) return `<div class="flex justify-between text-[11px] font-light text-slate-300 tracking-wide"><span>${e}</span><span>—</span></div>`; return `<div><div class="flex justify-between text-[11px] font-medium mb-1"><span class="text-slate-600">${e}</span><span class="text-slate-600 font-semibold">${t}</span></div><div class="h-1.5 bg-slate-100 rounded-full overflow-hidden"><div class="${s} h-full rounded-full transition-all duration-500" style="width:${n > 0 ? t / n * 100 : 0}%"></div></div></div>` }

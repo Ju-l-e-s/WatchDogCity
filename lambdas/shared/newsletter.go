@@ -255,9 +255,25 @@ func (p NewsletterParams) WithArchivedBudgetLabels() NewsletterParams {
 	return p
 }
 
+func (d ColdDeliberation) multipleAmounts() bool {
+	return d.BudgetImpact == 0 && len(d.BudgetChanges) == 0 && d.SourceFacts.MultipleAmounts()
+}
+
+const separateAmountsLabel = "Plusieurs montants distincts"
+
+func (d ColdDeliberation) budgetDisplay() string {
+	if d.multipleAmounts() {
+		return separateAmountsLabel
+	}
+	return fmt.Sprintf("%d€ | Type: %s", d.BudgetImpact, d.BudgetType)
+}
+
 func newsletterBudgetFields(budget, sourceID, copyText string, source ColdDeliberation, cold []ColdDeliberation) (legacy, label string) {
 	if len(source.BudgetChanges) != 0 {
 		return "", budgetChangeBadge(source.BudgetChanges)
+	}
+	if source.multipleAmounts() {
+		return "", separateAmountsLabel
 	}
 	legacy = canonicalNewsletterBudget(budget)
 	if legacy == "" || !sourceAmountQualified(sourceID, legacy, copyText, cold) {
@@ -562,8 +578,8 @@ func buildColdNewsletterPrompt(
 		if d.Pour != nil {
 			pour = *d.Pour
 		}
-		fmt.Fprintf(&sb, "- ID: %s\n  Titre: %s\n  Tag: %s | Budget: %d€ | Type: %s | Note financière: %s | Variations AP/CP: %s | Vote: %d/%d/%d (pour/contre/abst)\n  Décision votée: %s\n  Résumé: %s\n  Impact: %s\n\n",
-			d.ID, d.Title, d.TopicTag, d.BudgetImpact, d.BudgetType, d.BudgetNote, formatBudgetChangesFR(d.BudgetChanges),
+		fmt.Fprintf(&sb, "- ID: %s\n  Titre: %s\n  Tag: %s | Budget: %s | Note financière: %s | Variations AP/CP: %s | Vote: %d/%d/%d (pour/contre/abst)\n  Décision votée: %s\n  Résumé: %s\n  Impact: %s\n\n",
+			d.ID, d.Title, d.TopicTag, d.budgetDisplay(), d.BudgetNote, formatBudgetChangesFR(d.BudgetChanges),
 			pour, contre, abst, d.Decision, d.Summary, d.Impacts)
 		writeNewsletterSourceFacts(&sb, d)
 	}
@@ -573,8 +589,8 @@ func buildColdNewsletterPrompt(
 
 	sb.WriteString("\nDÉLIBÉRATIONS À RÉPARTIR ENTRE adopted[] ET briefs[] SELON LEUR PORTÉE :\n")
 	for _, d := range adopted {
-		fmt.Fprintf(&sb, "- ID: %s\n  Titre: %s\n  Tag: %s | Budget: %d€ | Type: %s | Note financière: %s | Variations AP/CP: %s\n  Décision votée: %s\n  Résumé: %s\n  Impact: %s\n\n",
-			d.ID, d.Title, d.TopicTag, d.BudgetImpact, d.BudgetType, d.BudgetNote, formatBudgetChangesFR(d.BudgetChanges), d.Decision, d.Summary, d.Impacts)
+		fmt.Fprintf(&sb, "- ID: %s\n  Titre: %s\n  Tag: %s | Budget: %s | Note financière: %s | Variations AP/CP: %s\n  Décision votée: %s\n  Résumé: %s\n  Impact: %s\n\n",
+			d.ID, d.Title, d.TopicTag, d.budgetDisplay(), d.BudgetNote, formatBudgetChangesFR(d.BudgetChanges), d.Decision, d.Summary, d.Impacts)
 		writeNewsletterSourceFacts(&sb, d)
 	}
 	if len(adopted) == 0 {

@@ -84,6 +84,8 @@ def format_euros(amount):
     return f"{amount:,.0f} €".replace(',', ' ')
 
 def financial_amount(d):
+    if d.get("multiple_amounts"):
+        return '<div class="budget">Plusieurs montants distincts</div>'
     amount = d.get('budget_impact') or 0
     if amount <= 0:
         return ""
@@ -150,7 +152,8 @@ def render_essential_facts(deliberation):
         items.append(f"<li>{html.escape(text)} ({reference})</li>")
     if not items:
         return ""
-    return "<details><summary>Faits essentiels et sources</summary><ul>" + "".join(items) + "</ul></details>"
+    details = "<details open>" if deliberation.get("multiple_amounts") else "<details>"
+    return details + "<summary>Faits essentiels et sources</summary><ul>" + "".join(items) + "</ul></details>"
 
 
 def main():
@@ -216,7 +219,7 @@ def main():
         c_date = c.get('date', '')
         c_title = c.get('title', '')
         dels = c.get('deliberations', [])
-        financial_count = sum((d.get('budget_impact') or 0) > 0 for d in dels)
+        financial_count = sum(1 for d in dels if financial_amount(d))
         home_content += f"""
         <div class="card">
             <h2><a href="/conseils/{c_date}/">{html.escape(c_title)}</a></h2>
@@ -363,7 +366,7 @@ def main():
         write_page(f"themes/{t_slug}/index.html", generate_html(title, desc, f"/themes/{t_slug}/", content, breadcrumb, schema_theme), f"/themes/{t_slug}/")
 
     # 5. Page Budget
-    budget_dels = sorted([d for d in all_deliberations if (d.get('budget_impact') or 0) > 0],
+    budget_dels = sorted([d for d in all_deliberations if financial_amount(d)],
                          key=lambda x: x.get('budget_impact', 0), reverse=True)
 
     b_title = "Décisions financières"

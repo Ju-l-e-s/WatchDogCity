@@ -147,6 +147,7 @@ type DeliberationOutput struct {
 	IsSubstantial   bool                  `json:"is_substantial"`
 	Acronyms        map[string]string     `json:"acronyms"`
 	AnalysisData    AnalysisData          `json:"analysis_data"`
+	MultipleAmounts bool                  `json:"multiple_amounts,omitempty"`
 	BudgetImpact    int64                 `json:"budget_impact"`
 	BudgetType      string                `json:"budget_type"`
 	BudgetNote      string                `json:"budget_note,omitempty"`
@@ -231,6 +232,7 @@ func buildDataJSON(ctx context.Context, ddb *dynamodb.Client, councils []Council
 				IsSubstantial:   d.IsSubstantial,
 				Acronyms:        d.Acronyms,
 				AnalysisData:    d.AnalysisData,
+				MultipleAmounts: d.BudgetImpact == 0 && len(d.BudgetChanges) == 0 && d.SourceFacts.MultipleAmounts(),
 				BudgetImpact:    d.BudgetImpact,
 				BudgetType:      d.BudgetType,
 				BudgetNote:      d.BudgetNote,

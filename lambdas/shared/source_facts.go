@@ -164,3 +164,18 @@ func (s *SourceFacts) HasKind(kind string) bool {
 	}
 	return false
 }
+
+// MultipleAmounts marks reviewed figures that must remain visible even without
+// a headline amount. Extraction-only facts stay private.
+func (s *SourceFacts) MultipleAmounts() bool {
+	if !s.Reviewed() {
+		return false
+	}
+	count := 0
+	for _, f := range s.Facts {
+		if f.Kind == "FINANCE" && f.Audience != "EXTRACTION" && f.Money != nil && f.Money.Cents != nil && *f.Money.Cents != 0 && (f.Money.Role == "MONTANT" || f.Money.Role == "TOTAL") {
+			count++
+		}
+	}
+	return count >= 2
+}

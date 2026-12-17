@@ -208,3 +208,43 @@ func reviewedNewsletterFacts(facts ...SourceFact) *SourceFacts {
 	return &SourceFacts{Version: SourceFactsVersion, ProofStatus: ProofModelReviewed,
 		PDFSHA256: strings.Repeat("a", 64), ReviewedPayloadSHA256: strings.Repeat("b", 64), Facts: facts}
 }
+
+func TestSeparateAmountsNewsletterCoverage(t *testing.T) {
+	facts := reviewedNewsletterFacts(SourceFact{ID: "vote", Kind: "DECISION", Audience: "BRIEF", Label: "Le conseil fixe les montants"})
+	for i, label := range []string{"Investissement", "Fonctionnement", "Hausse en investissement", "Hausse en fonctionnement"} {
+		facts.Facts = append(facts.Facts, SourceFact{ID: label, Kind: "FINANCE", Audience: "SITE", Label: label, Money: &SourceMoney{Role: "MONTANT", Cents: new(int64(i+1) * 101)}})
+	}
+	cold := []ColdDeliberation{{ID: "test.pdf", BudgetType: "AUCUN", SourceFacts: facts}}
+	prompt := buildColdNewsletterPrompt("", "", cold, coldNewsletterStats{}, "", 0, 0)
+	if strings.Contains(prompt, "Budget: 0€") || !strings.Contains(prompt, "Plusieurs montants distincts") {
+		t.Fatal("misleading budget input")
+	}
+	for _, p := range []NewsletterParams{
+		{Briefs: []BriefItem{{SourceID: "test.pdf"}}},
+		{Adopted: []AdoptedItem{{SourceID: "test.pdf", Budget: "10"}}},
+	} {
+		finalizeNewsletterParams(&p, "2026-01-01", cold, coldNewsletterStats{}, "", 0, 0)
+		if err := validateNewsletterCoverage(&p, cold); err != nil {
+			t.Fatal(err)
+		}
+		var text *string
+		if len(p.Briefs) > 0 {
+			text = &p.Briefs[0].Summary
+		} else {
+			item := &p.Adopted[0]
+			if item.Budget != "" || item.BudgetLabel != "Plusieurs montants distincts" {
+				t.Fatal("unexpected scalar budget")
+			}
+			text = &item.Context
+		}
+		for _, f := range facts.Facts[1:] {
+			if !strings.Contains(*text, f.Text()) || !strings.Contains(prompt, f.Text()) {
+				t.Fatal(f.Label)
+			}
+		}
+		*text = strings.Replace(*text, facts.Facts[4].Text(), "", 1)
+		if validateNewsletterCoverage(&p, cold) == nil {
+			t.Fatal("missing change accepted")
+		}
+	}
+}

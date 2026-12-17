@@ -215,7 +215,7 @@ func TestClaimValidating_Success(t *testing.T) {
 	if *in.TableName != "councils" {
 		t.Errorf("expected table=councils, got %q", *in.TableName)
 	}
-	if *in.ConditionExpression != "(qc_status = :pending OR (qc_status = :validating AND qc_validation_until < :now)) AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)" {
+	if *in.ConditionExpression != "(attribute_not_exists(qc_attempts) OR qc_attempts < :max) AND (qc_status = :pending OR (qc_status = :validating AND qc_validation_until < :now)) AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)" {
 		t.Errorf("unexpected ConditionExpression: %q", *in.ConditionExpression)
 	}
 }
@@ -1546,5 +1546,38 @@ func TestApprovedDispatchResumesAfterInvokeFailure(t *testing.T) {
 	}
 	if err := h.HandleRequest(context.Background(), ev); err != nil || len(client.invokeCalls) != 3 {
 		t.Fatal("completed handoff replayed", err)
+	}
+}
+
+func TestApprovedRecoveryAfterAsyncAcceptance(t *testing.T) {
+	c := okCouncilRec()
+	c.QcStatus = "APPROVED"
+	c.PublishPending = true
+	c.DraftPending = true
+	db := &mockDDB{updateItemFn: func(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
+		return nil, &ddbtypes.ConditionalCheckFailedException{Item: marshalCouncil(c)}
+	}}
+	client := &mockLambda{}
+	h := makeHandler(db, client, nil)
+	resume := func() {
+		t.Helper()
+		client.invokeCalls = nil
+		if err := h.HandleRequest(context.Background(), ValidatorEvent{CouncilID: c.CouncilID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resume()
+	if len(client.invokeCalls) != 2 || *client.invokeCalls[0].FunctionName != "publisher-fn" || *client.invokeCalls[1].FunctionName != "notifier-fn" || !strings.Contains(string(client.invokeCalls[1].Payload), `"draft_only":true`) {
+		t.Fatal("expected publication and draft-only recovery")
+	}
+	c.CampaignID = 42
+	resume()
+	if len(client.invokeCalls) != 1 || *client.invokeCalls[0].FunctionName != "publisher-fn" {
+		t.Fatal("existing campaign dispatched again")
+	}
+	c.PublishPending = false
+	resume()
+	if len(client.invokeCalls) != 0 {
+		t.Fatal("completed work replayed")
 	}
 }

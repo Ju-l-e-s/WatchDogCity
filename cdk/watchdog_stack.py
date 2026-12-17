@@ -152,7 +152,7 @@ class WatchdogStack(Stack):
             log_retention=logs.RetentionDays.TWO_WEEKS,
             environment={**council_data_env, "PDF_QUEUE_URL": pdf_queue.queue_url},
         )
-        councils_table.grant(orchestrator, "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem")
+        councils_table.grant(orchestrator, "dynamodb:Scan", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem")
         deliberations_table.grant(orchestrator, "dynamodb:Query")
         pdf_queue.grant_send_messages(orchestrator)
 
@@ -245,6 +245,8 @@ class WatchdogStack(Stack):
         publisher.grant_invoke(validator)
         # notifier.grant_invoke(validator) added after notifier is defined
         # Aggregator routes completions through QC gateway
+        validator.grant_invoke(orchestrator)
+        orchestrator.add_environment("VALIDATOR_FUNCTION_NAME", validator.function_name)
         validator.grant_invoke(aggregator)
         aggregator.add_environment("VALIDATOR_FUNCTION_NAME", validator.function_name)
 
@@ -565,10 +567,10 @@ class WatchdogStack(Stack):
             )
         )
 
-        # ── EventBridge: Daily trigger (Mon-Fri at 16:00 UTC) ───
+        # ── EventBridge: Daily trigger (16:00 UTC) ───
         events.Rule(
             self, "DailyTrigger",
-            schedule=events.Schedule.cron(week_day="MON-FRI", hour="16", minute="0"),
+            schedule=events.Schedule.cron(hour="16", minute="0"),
             targets=[targets.LambdaFunction(orchestrator)],
         )
 

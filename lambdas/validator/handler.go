@@ -68,6 +68,9 @@ type councilRec struct {
 	QcStatus             string   `dynamodbav:"qc_status"`
 	QcAttempts           int      `dynamodbav:"qc_attempts"`
 	ExpectedPDFIDs       []string `dynamodbav:"expected_pdf_ids"`
+	PublishPending       bool     `dynamodbav:"qc_publish_pending"`
+	DraftPending         bool     `dynamodbav:"qc_draft_pending"`
+	CampaignID           int      `dynamodbav:"newsletter_campaign_id"`
 	DispatchPending      bool     `dynamodbav:"qc_dispatch_pending"`
 	NewsletterParamsJSON string   `dynamodbav:"newsletter_params_json"`
 	CompletenessVersion  int      `dynamodbav:"qc_completeness_version"`
@@ -127,6 +130,20 @@ func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEve
 				var approved councilRec
 				if err := attributevalue.UnmarshalMap(conflict.Item, &approved); err != nil {
 					return err
+				}
+				if approved.QcStatus == "APPROVED" && !approved.DispatchPending {
+					if approved.PublishPending {
+						if err := h.invokePublisher(ctx, councilID); err != nil {
+							return err
+						}
+					}
+					// Brevo may have accepted the original preview. Recover only the draft.
+					if approved.DraftPending && approved.CampaignID == 0 && (approved.Category == "" || approved.Category == "Conseil municipal") {
+						payload, _ := json.Marshal(map[string]any{"council_id": councilID, "draft_only": true})
+						_, err := h.lambdaClient.Invoke(ctx, &awslambda.InvokeInput{FunctionName: aws.String(h.notifierFnName), InvocationType: lambdatypes.InvocationTypeEvent, Payload: payload})
+						return err
+					}
+					return nil
 				}
 				if approved.QcStatus == "APPROVED" && approved.DispatchPending {
 					var params shared.NewsletterParams
@@ -263,10 +280,11 @@ func (h *ValidatorHandler) claimValidating(ctx context.Context, councilID string
 		},
 		ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld,
 		UpdateExpression:                    aws.String("SET qc_status = :validating, qc_validation_until = :until ADD qc_attempts :one"),
-		ConditionExpression:                 aws.String("(qc_status = :pending OR (qc_status = :validating AND qc_validation_until < :now)) AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)"),
+		ConditionExpression:                 aws.String("(attribute_not_exists(qc_attempts) OR qc_attempts < :max) AND (qc_status = :pending OR (qc_status = :validating AND qc_validation_until < :now)) AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":validating": &types.AttributeValueMemberS{Value: "VALIDATING"},
 			":pending":    &types.AttributeValueMemberS{Value: "PENDING"},
+			":max":        &types.AttributeValueMemberN{Value: "5"},
 			":one":        &types.AttributeValueMemberN{Value: "1"},
 			":now":        &types.AttributeValueMemberN{Value: fmt.Sprint(time.Now().UnixMilli())},
 			":until":      &types.AttributeValueMemberN{Value: fmt.Sprint(until.UnixMilli())},
@@ -388,12 +406,13 @@ func (h *ValidatorHandler) handleApproved(
 		UpdateExpression: aws.String(
 			"SET qc_status = :a, qc_validated_at = :ts, newsletter_params_json = :p" +
 				", qc_completeness_version = :cv" +
-				", qc_neant_rate = :nr, qc_budget_total = :bt, qc_dispatch_pending = :yes REMOVE qc_validation_until",
+				", qc_neant_rate = :nr, qc_budget_total = :bt, qc_dispatch_pending = :yes, qc_publish_pending = :yes, qc_draft_pending = :draft REMOVE qc_validation_until",
 		),
 		ConditionExpression:                 aws.String("qc_status = :validating AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)"),
 		ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld,
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":yes":        &types.AttributeValueMemberBOOL{Value: true},
+			":draft":      &types.AttributeValueMemberBOOL{Value: (council.Category == "" || council.Category == "Conseil municipal") && h.notifierFnName != "" && h.notifierFnName != "disabled" && h.notifierFnName != "placeholder"},
 			":a":          &types.AttributeValueMemberS{Value: "APPROVED"},
 			":ts":         &types.AttributeValueMemberS{Value: ts},
 			":p":          &types.AttributeValueMemberS{Value: string(paramsJSON)},
@@ -417,7 +436,7 @@ func (h *ValidatorHandler) dispatchApproved(ctx context.Context, council *counci
 	if err := h.invokePublisher(ctx, council.CouncilID); err != nil {
 		return err
 	}
-	if council.Category == "" || council.Category == "Conseil municipal" {
+	if council.CampaignID == 0 && (council.Category == "" || council.Category == "Conseil municipal") {
 		if err := h.invokeNotifier(ctx, council.CouncilID, params); err != nil {
 			return err
 		}

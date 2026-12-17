@@ -286,3 +286,17 @@ func TestPublicEssentialFactsAreAdditive(t *testing.T) {
 	require.NotContains(t, string(legacy), "essential_facts")
 	require.Contains(t, string(legacy), "budget_impact")
 }
+
+func TestPublicationAckRequiresUploadedCouncil(t *testing.T) {
+	data := &DataJSON{Councils: []CouncilOutput{{CouncilID: "A"}}}
+	ack, err := publicationAck("metadata#next_council", data)
+	require.NoError(t, err)
+	require.Nil(t, ack)
+	ack, err = publicationAck("B", data)
+	require.Error(t, err)
+	require.Nil(t, ack)
+	ack, err = publicationAck("A", data)
+	require.NoError(t, err)
+	require.Equal(t, "REMOVE qc_publish_pending", *ack.UpdateExpression)
+	require.Equal(t, "qc_status = :approved", *ack.ConditionExpression)
+}

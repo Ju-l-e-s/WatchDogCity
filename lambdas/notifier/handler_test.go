@@ -695,7 +695,7 @@ func TestHandle_PreviewAndDraft(t *testing.T) {
 			if len(ddb.updateInputs) != 4 || *ddb.updateInputs[3].UpdateExpression != wantUpdate {
 				t.Errorf("DynamoDB updates do not match %q", wantUpdate)
 			}
-			if len(ddb.updateInputs) >= 3 && *ddb.updateInputs[2].UpdateExpression != "SET newsletter_campaign_id = :id REMOVE newsletter_draft_request" {
+			if len(ddb.updateInputs) >= 3 && *ddb.updateInputs[2].UpdateExpression != "SET newsletter_campaign_id = :id REMOVE newsletter_draft_request, qc_draft_pending" {
 				t.Error("production campaign ID was not recorded")
 			}
 			if len(ddb.updateInputs) >= 3 {
@@ -759,7 +759,7 @@ func TestHandleDraftOnlyCreatesDraftWithoutPreviewOrDelivery(t *testing.T) {
 			if fmt.Sprint(calls) != "[create]" {
 				t.Fatalf("Brevo operations = %v, want only campaign creation", calls)
 			}
-			if len(ddb.updateInputs) != 4 || *ddb.updateInputs[2].UpdateExpression != "SET newsletter_campaign_id = :id REMOVE newsletter_draft_request" || *ddb.updateInputs[3].UpdateExpression != "REMOVE newsletter_pending_at" {
+			if len(ddb.updateInputs) != 4 || *ddb.updateInputs[2].UpdateExpression != "SET newsletter_campaign_id = :id REMOVE newsletter_draft_request, qc_draft_pending" || *ddb.updateInputs[3].UpdateExpression != "REMOVE newsletter_pending_at" {
 				t.Fatalf("DynamoDB updates do not preserve a draft-only state: %+v", ddb.updateInputs)
 			}
 			if stored {

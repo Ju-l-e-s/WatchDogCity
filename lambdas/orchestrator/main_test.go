@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	awslambda "github.com/aws/aws-sdk-go-v2/service/lambda"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 
 // mockDDB implements ddbClient for tests.
 type mockDDB struct {
+	scanItems   []map[string]types.AttributeValue
 	getItemFn   func(ctx context.Context, in *dynamodb.GetItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
 	updateCount int
 	updates     []*dynamodb.UpdateItemInput
@@ -279,4 +282,41 @@ func TestDraftPilotScopesEnqueueAndStoresMode(t *testing.T) {
 	require.Contains(t, *d.updates[0].UpdateExpression, "newsletter_draft_only = :draft")
 	require.True(t, d.updates[0].ExpressionAttributeValues[":draft"].(*types.AttributeValueMemberBOOL).Value)
 	require.Equal(t, 1, q.batchCount)
+}
+
+func (m *mockDDB) Scan(_ context.Context, in *dynamodb.ScanInput, _ ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
+	return &dynamodb.ScanOutput{Items: m.scanItems}, nil
+}
+
+type recoveryLambda struct{ calls []*awslambda.InvokeInput }
+
+func (m *recoveryLambda) Invoke(_ context.Context, in *awslambda.InvokeInput, _ ...func(*awslambda.Options)) (*awslambda.InvokeOutput, error) {
+	m.calls = append(m.calls, in)
+	return &awslambda.InvokeOutput{}, nil
+}
+
+func TestRecoveryIndependentOfListing(t *testing.T) {
+	db := &mockDDB{scanItems: []map[string]types.AttributeValue{{"council_id": &types.AttributeValueMemberS{Value: "C"}}}}
+	client := &recoveryLambda{}
+	o := orchestrator{ddb: db, lambda: client, validatorFnName: "validator", scraper: &mockScraper{}}
+	require.NoError(t, o.handle(context.Background(), OrchestratorEvent{}))
+	require.Len(t, client.calls, 1)
+	require.Equal(t, "validator", *client.calls[0].FunctionName)
+	require.JSONEq(t, `{"council_id":"C"}`, string(client.calls[0].Payload))
+}
+
+func TestOnlyMissingOrExpiredDocumentsCanResume(t *testing.T) {
+	now := time.UnixMilli(1000)
+	field := fmt.Sprintf("pdf_hold_%x", sha256.Sum256([]byte("A.pdf")))
+	item := map[string]types.AttributeValue{"pdf_review_held": &types.AttributeValueMemberBOOL{Value: true}, field: &types.AttributeValueMemberM{}}
+	require.True(t, canQueuePDF(item, "B.pdf", now))
+	require.False(t, canQueuePDF(item, "A.pdf", now))
+	item[field] = &types.AttributeValueMemberS{Value: "owner"}
+	require.False(t, canQueuePDF(item, "A.pdf", now))
+	item[field+"_until"] = &types.AttributeValueMemberN{Value: "1000"}
+	require.False(t, canQueuePDF(item, "A.pdf", now))
+	item[field+"_until"] = &types.AttributeValueMemberN{Value: "999"}
+	require.True(t, canQueuePDF(item, "A.pdf", now))
+	item[field+"_tries"] = &types.AttributeValueMemberN{Value: "5"}
+	require.False(t, canQueuePDF(item, "A.pdf", now))
 }

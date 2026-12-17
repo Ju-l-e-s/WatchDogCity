@@ -143,6 +143,25 @@ func (h *WorkerHandler) processPDF(ctx context.Context, msg SQSPayload, review p
 		return fmt.Errorf("claim PDF review: %w", err)
 	}
 	result, pdf, err := review(ctx, msg)
+	if errors.Is(err, errUnmatchedBudget) {
+		// Only a projection mismatch before verification may use one SQS retry.
+		// Consume it atomically, even across a new SQS message or a cold start.
+		u := attemptUpdate(msg, owner)
+		u.ExpressionAttributeNames["#retry"] = reviewHoldField(msg) + "_repair"
+		u.ExpressionAttributeValues[":yes"] = &types.AttributeValueMemberBOOL{Value: true}
+		_, writeErr := h.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+			TableName: u.TableName, Key: u.Key, ExpressionAttributeNames: u.ExpressionAttributeNames, ExpressionAttributeValues: u.ExpressionAttributeValues,
+			ConditionExpression: aws.String("#hold = :owner AND attribute_not_exists(#retry)"),
+			UpdateExpression:    aws.String("SET #retry = :yes REMOVE #hold, #until DELETE pdf_reviews_pending :ids"),
+		})
+		if writeErr == nil {
+			return fmt.Errorf("retry budget extraction: %w", err)
+		}
+		var conflict *types.ConditionalCheckFailedException
+		if !errors.As(writeErr, &conflict) {
+			return writeErr
+		}
+	}
 	if isSubstantiveFactCheckRejection(err) {
 		// Never release the claim on this path, including on an ambiguous write response.
 		return h.finishAttempt(ctx, msg, owner, pdf, err)
@@ -168,14 +187,14 @@ func (h *WorkerHandler) alreadyProcessedOrHeld(ctx context.Context, msg SQSPaylo
 	field := reviewHoldField(msg)
 	out, err := h.ddb.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(os.Getenv("COUNCILS_TABLE")),
 		Key:            map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: msg.CouncilID}},
-		ConsistentRead: aws.Bool(true), ProjectionExpression: aws.String("#hold, qc_status, pdf_review_held"), ExpressionAttributeNames: map[string]string{"#hold": field}})
+		ConsistentRead: aws.Bool(true), ProjectionExpression: aws.String("#hold, qc_status"), ExpressionAttributeNames: map[string]string{"#hold": field}})
 	if err != nil {
 		return false, err
 	}
 	if _, pending := out.Item[field].(*types.AttributeValueMemberS); pending {
 		return false, fmt.Errorf("unfinished PDF review for %s", msg.PDFURL)
 	}
-	if out.Item[field] != nil || out.Item["pdf_review_held"] != nil {
+	if out.Item[field] != nil {
 		return true, nil
 	}
 	if status, ok := out.Item["qc_status"].(*types.AttributeValueMemberS); ok && (status.Value == "APPROVED" || status.Value == "QUARANTINED") {
@@ -202,7 +221,7 @@ func attemptUpdate(msg SQSPayload, owner string) *types.Update {
 	return &types.Update{
 		TableName:                aws.String(os.Getenv("COUNCILS_TABLE")),
 		Key:                      map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: msg.CouncilID}},
-		ExpressionAttributeNames: map[string]string{"#hold": reviewHoldField(msg)},
+		ExpressionAttributeNames: map[string]string{"#hold": reviewHoldField(msg), "#until": reviewHoldField(msg) + "_until"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":owner": &types.AttributeValueMemberS{Value: owner},
 			":ids":   &types.AttributeValueMemberSS{Value: []string{deliberationID(msg.PDFURL)}},
@@ -212,8 +231,18 @@ func attemptUpdate(msg SQSPayload, owner string) *types.Update {
 
 func (h *WorkerHandler) claimReview(ctx context.Context, msg SQSPayload, owner string) error {
 	u := attemptUpdate(msg, owner)
-	u.UpdateExpression = aws.String("SET #hold = :owner ADD pdf_reviews_pending :ids")
-	u.ConditionExpression = aws.String("processed_pdfs < total_pdfs AND attribute_not_exists(qc_status) AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(#hold)")
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(5 * time.Minute)
+	}
+	u.ExpressionAttributeNames["#tries"] = reviewHoldField(msg) + "_tries"
+	u.ExpressionAttributeValues[":now"] = &types.AttributeValueMemberN{Value: fmt.Sprint(time.Now().UnixMilli())}
+	u.ExpressionAttributeValues[":end"] = &types.AttributeValueMemberN{Value: fmt.Sprint(deadline.Add(time.Second).UnixMilli())}
+	u.ExpressionAttributeValues[":one"] = &types.AttributeValueMemberN{Value: "1"}
+	u.ExpressionAttributeValues[":max"] = &types.AttributeValueMemberN{Value: "5"}
+	u.ExpressionAttributeValues[":str"] = &types.AttributeValueMemberS{Value: "S"}
+	u.UpdateExpression = aws.String("SET #hold = :owner, #until = :end ADD pdf_reviews_pending :ids, #tries :one")
+	u.ConditionExpression = aws.String("processed_pdfs < total_pdfs AND attribute_not_exists(qc_status) AND (attribute_not_exists(#hold) OR (attribute_type(#hold, :str) AND #until < :now)) AND (attribute_not_exists(#tries) OR #tries < :max)")
 	_, err := h.ddb.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 		{Update: u},
 		{ConditionCheck: &types.ConditionCheck{
@@ -227,7 +256,7 @@ func (h *WorkerHandler) claimReview(ctx context.Context, msg SQSPayload, owner s
 
 func (h *WorkerHandler) finishAttempt(ctx context.Context, msg SQSPayload, owner string, pdf []byte, rejection error) error {
 	u := attemptUpdate(msg, owner)
-	expr := "REMOVE #hold DELETE pdf_reviews_pending :ids"
+	expr := "REMOVE #hold, #until DELETE pdf_reviews_pending :ids"
 	if rejection != nil {
 		marker, err := attributevalue.Marshal(map[string]string{"pdf_sha256": digest(pdf), "pdf_url": msg.PDFURL, "reason": shared.TruncForLog(rejection.Error(), 1000)})
 		if err != nil {
@@ -235,7 +264,7 @@ func (h *WorkerHandler) finishAttempt(ctx context.Context, msg SQSPayload, owner
 		}
 		u.ExpressionAttributeValues[":marker"] = marker
 		u.ExpressionAttributeValues[":yes"] = &types.AttributeValueMemberBOOL{Value: true}
-		expr = "SET #hold = :marker, pdf_review_held = :yes DELETE pdf_reviews_pending :ids"
+		expr = "SET #hold = :marker, pdf_review_held = :yes REMOVE #until DELETE pdf_reviews_pending :ids"
 	}
 	_, err := h.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName: u.TableName, Key: u.Key, ExpressionAttributeNames: u.ExpressionAttributeNames, ExpressionAttributeValues: u.ExpressionAttributeValues,
@@ -300,9 +329,9 @@ func (h *WorkerHandler) handleRecord(ctx context.Context, msg SQSPayload, result
 	}
 
 	u := attemptUpdate(msg, owner)
-	u.ConditionExpression = aws.String("#hold = :owner AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(qc_status) AND processed_pdfs < total_pdfs")
+	u.ConditionExpression = aws.String("#hold = :owner AND attribute_not_exists(qc_status) AND processed_pdfs < total_pdfs")
 	u.ExpressionAttributeValues[":one"] = &types.AttributeValueMemberN{Value: "1"}
-	u.UpdateExpression = aws.String("REMOVE #hold ADD processed_pdfs :one DELETE pdf_reviews_pending :ids")
+	u.UpdateExpression = aws.String("REMOVE #hold, #until ADD processed_pdfs :one DELETE pdf_reviews_pending :ids")
 	item["counted"] = &types.AttributeValueMemberBOOL{Value: true}
 	_, err = h.ddb.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 		{Update: u},

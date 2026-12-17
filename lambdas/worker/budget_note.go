@@ -6,6 +6,8 @@ import (
 	"github.com/watchdog/shared"
 )
 
+var errUnmatchedBudget = fmt.Errorf("%w: no corresponding structured principal amount for budget_note", errFactCheckReview)
+
 // projectBudgetNote replaces the editable copy for new extractions before it
 // is checked against the PDF. The historic amount stays in whole euros.
 func projectBudgetNote(r *GeminiResult) error {
@@ -18,12 +20,19 @@ func projectBudgetNote(r *GeminiResult) error {
 		return nil // validateGeminiResult reports the inconsistent legacy fields.
 	}
 	var primary *shared.SourceFact
+	var amountMatches, roleMatches int
 	for i := range r.CriticalFacts {
 		f := &r.CriticalFacts[i]
 		m := f.Money
-		if m == nil || *m.Cents < 0 || (*m.Cents+50)/100 != r.BudgetImpact ||
-			!containsValue([]string{"MONTANT", "PLAFOND", "TOTAL"}, m.Role) ||
-			!matchesBudgetType(m.Category, budgetType) {
+		if m == nil || *m.Cents < 0 || (*m.Cents+50)/100 != r.BudgetImpact {
+			continue
+		}
+		amountMatches++
+		if !containsValue([]string{"MONTANT", "PLAFOND", "TOTAL"}, m.Role) {
+			continue
+		}
+		roleMatches++
+		if !matchesBudgetType(m.Category, budgetType) {
 			continue
 		}
 		if primary != nil {
@@ -32,7 +41,7 @@ func projectBudgetNote(r *GeminiResult) error {
 		primary = f
 	}
 	if primary == nil {
-		return fmt.Errorf("%w: no corresponding structured principal amount for budget_note", errFactCheckReview)
+		return fmt.Errorf("%w (amount matches=%d, eligible roles=%d, matching types=0)", errUnmatchedBudget, amountMatches, roleMatches)
 	}
 	label := map[string]string{"DÉPENSE": "Dépense", "RECETTE": "Recette", "CAUTION": "Garantie"}[budgetType]
 	switch primary.Money.Category {

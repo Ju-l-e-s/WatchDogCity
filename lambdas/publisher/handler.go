@@ -363,8 +363,31 @@ func HandleRequest(ctx context.Context, event PublisherEvent) error {
 		return fmt.Errorf("upload data.json: %w", err)
 	}
 	log.Printf("data.json uploaded (%d bytes)", len(jsonBytes))
+	ack, err := publicationAck(event.CouncilID, data)
+	if err != nil || ack == nil {
+		return err
+	}
+	_, err = ddb.UpdateItem(ctx, ack)
+	return err
+}
 
-	return nil
+// Called only after PutObject succeeds. A date-only rebuild has no council to acknowledge.
+func publicationAck(id string, data *DataJSON) (*dynamodb.UpdateItemInput, error) {
+	if id == "" || strings.HasPrefix(id, "metadata#") {
+		return nil, nil
+	}
+	for _, council := range data.Councils {
+		if council.CouncilID == id {
+			return &dynamodb.UpdateItemInput{
+				TableName:                 aws.String(os.Getenv("COUNCILS_TABLE")),
+				Key:                       map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: id}},
+				UpdateExpression:          aws.String("REMOVE qc_publish_pending"),
+				ConditionExpression:       aws.String("qc_status = :approved"),
+				ExpressionAttributeValues: map[string]types.AttributeValue{":approved": &types.AttributeValueMemberS{Value: "APPROVED"}},
+			}, nil
+		}
+	}
+	return nil, fmt.Errorf("council %s absent from uploaded data.json", id)
 }
 
 // lambdaRequestID returns the current Lambda invocation id, used as the lock

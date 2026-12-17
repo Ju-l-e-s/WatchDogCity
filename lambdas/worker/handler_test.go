@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/aws/aws-lambda-go/events"
 	"maps"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -174,17 +175,36 @@ func (m *concurrentMockDDB) TransactWriteItems(_ context.Context, p *dynamodb.Tr
 	token := u.ExpressionAttributeValues[":owner"].(*types.AttributeValueMemberS).Value
 	id := u.ExpressionAttributeValues[":ids"].(*types.AttributeValueMemberSS).Value[0]
 	other := p.TransactItems[1]
-	if m.processed >= m.total || m.council["pdf_review_held"] != nil || m.council["qc_status"] != nil || isCounted(m.delibs[id]) {
+	if m.processed >= m.total || m.council["qc_status"] != nil || isCounted(m.delibs[id]) {
 		return nil, &types.TransactionCanceledException{}
 	}
 	if other.ConditionCheck != nil {
-		if aws.ToString(u.UpdateExpression) != "SET #hold = :owner ADD pdf_reviews_pending :ids" || !strings.Contains(aws.ToString(u.ConditionExpression), "attribute_not_exists(#hold)") || other.ConditionCheck.Key["id"].(*types.AttributeValueMemberS).Value != id {
+		if aws.ToString(u.UpdateExpression) != "SET #hold = :owner, #until = :end ADD pdf_reviews_pending :ids, #tries :one" || !strings.Contains(aws.ToString(u.ConditionExpression), "attribute_not_exists(#hold)") || other.ConditionCheck.Key["id"].(*types.AttributeValueMemberS).Value != id {
 			panic("unguarded claim")
 		}
-		if m.council[field] != nil {
+		if !strings.Contains(*u.ConditionExpression, "#until < :now") || !strings.Contains(*u.ConditionExpression, "#tries < :max") {
+			panic("unbounded claim")
+		}
+		number := func(v types.AttributeValue) int64 {
+			n, ok := v.(*types.AttributeValueMemberN)
+			if !ok {
+				return 0
+			}
+			value, err := strconv.ParseInt(n.Value, 10, 64)
+			if err != nil {
+				panic(err)
+			}
+			return value
+		}
+		tries := number(m.council[field+"_tries"])
+		expiry := number(m.council[field+"_until"])
+		_, owner := m.council[field].(*types.AttributeValueMemberS)
+		if tries >= number(u.ExpressionAttributeValues[":max"]) || (m.council[field] != nil && (!owner || expiry == 0 || expiry >= number(u.ExpressionAttributeValues[":now"]))) {
 			return nil, &types.TransactionCanceledException{}
 		}
 		m.council[field] = &types.AttributeValueMemberS{Value: token}
+		m.council[field+"_tries"] = &types.AttributeValueMemberN{Value: strconv.FormatInt(tries+1, 10)}
+		m.council[field+"_until"] = u.ExpressionAttributeValues[":end"]
 		m.pending[id] = true
 	} else {
 		if !strings.Contains(aws.ToString(u.ConditionExpression), "#hold = :owner") || !strings.Contains(aws.ToString(u.UpdateExpression), "DELETE pdf_reviews_pending :ids") {
@@ -204,7 +224,12 @@ func (m *concurrentMockDDB) UpdateItem(_ context.Context, p *dynamodb.UpdateItem
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	field := p.ExpressionAttributeNames["#hold"]
-	if aws.ToString(p.ConditionExpression) != "#hold = :owner" {
+	if retry := p.ExpressionAttributeNames["#retry"]; retry != "" {
+		if m.council[retry] != nil {
+			return nil, &types.ConditionalCheckFailedException{}
+		}
+		m.council[retry] = p.ExpressionAttributeValues[":yes"]
+	} else if aws.ToString(p.ConditionExpression) != "#hold = :owner" {
 		panic("unfenced release")
 	}
 	owner, ok := m.council[field].(*types.AttributeValueMemberS)
@@ -390,4 +415,54 @@ func TestTechnicalFailureAllowsRetry(t *testing.T) {
 		return verifiedGeminiResult("T", "S"), nil, nil
 	}))
 	require.Equal(t, 1, m.processed)
+}
+
+func TestExpiredLeaseAndIsolatedBudgetRetry(t *testing.T) {
+	m := newConcurrentMock(2)
+	h := WorkerHandler{ddb: m}
+	ctx := context.Background()
+	a := SQSPayload{CouncilID: "C", PDFURL: "A.pdf"}
+	b := SQSPayload{CouncilID: "C", PDFURL: "B.pdf"}
+	require.NoError(t, h.claimReview(ctx, b, "old"))
+	require.Error(t, h.claimReview(ctx, b, "other"))
+	m.council[reviewHoldField(b)+"_until"] = &types.AttributeValueMemberN{Value: "1"}
+	mismatch := func(context.Context, SQSPayload) (*GeminiResult, []byte, error) {
+		return nil, []byte("PDF"), errUnmatchedBudget
+	}
+	require.ErrorIs(t, h.processPDF(ctx, a, mismatch), errUnmatchedBudget)
+	require.Nil(t, m.council["pdf_review_held"])
+	require.NoError(t, h.processPDF(ctx, a, mismatch))
+	require.NotNil(t, m.council["pdf_review_held"])
+	require.NoError(t, h.processPDF(ctx, a, nil))
+	require.NoError(t, h.claimReview(ctx, b, "new"))
+	require.Error(t, h.finishAttempt(ctx, b, "old", nil, nil))
+	require.NoError(t, h.handleRecord(ctx, b, verifiedGeminiResult("T", "S"), "new"))
+	require.Equal(t, 1, m.processed)
+	require.NotNil(t, m.council["pdf_review_held"])
+}
+
+func TestReviewAttemptsBoundedAcrossRedelivery(t *testing.T) {
+	m := newConcurrentMock(1)
+	h := WorkerHandler{ddb: m}
+	msg := SQSPayload{CouncilID: "C", PDFURL: "A.pdf"}
+	calls := 0
+	for range 7 {
+		require.Error(t, h.processPDF(context.Background(), msg, func(context.Context, SQSPayload) (*GeminiResult, []byte, error) {
+			calls++
+			return nil, nil, context.DeadlineExceeded
+		}))
+	}
+	require.Equal(t, 5, calls)
+}
+
+func TestSeparateAnnualAmountsDoNotJustifySyntheticTotal(t *testing.T) {
+	r := &GeminiResult{BudgetImpact: 300, BudgetType: "DÉPENSE"}
+	for _, cents := range []int64{10000, 20000} {
+		r.CriticalFacts = append(r.CriticalFacts, shared.SourceFact{Kind: "FINANCE", Money: &shared.SourceMoney{Cents: &cents, Role: "MONTANT", Category: "DEPENSE"}})
+	}
+	require.ErrorIs(t, projectBudgetNote(r), errUnmatchedBudget)
+	r.BudgetImpact, r.BudgetType = 0, "AUCUN"
+	require.NoError(t, projectBudgetNote(r))
+	require.Empty(t, r.BudgetNote)
+	require.Len(t, r.CriticalFacts, 2)
 }

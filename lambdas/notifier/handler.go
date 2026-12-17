@@ -333,7 +333,7 @@ func (d *notifierDeps) recordCampaignID(ctx context.Context, councilID string, c
 		Key: map[string]types.AttributeValue{
 			"council_id": &types.AttributeValueMemberS{Value: councilID},
 		},
-		UpdateExpression:    aws.String("SET newsletter_campaign_id = :id REMOVE newsletter_draft_request"),
+		UpdateExpression:    aws.String("SET newsletter_campaign_id = :id REMOVE newsletter_draft_request, qc_draft_pending"),
 		ConditionExpression: aws.String("attribute_not_exists(newsletter_campaign_id) OR newsletter_campaign_id = :id"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":id": &types.AttributeValueMemberN{Value: fmt.Sprint(campaignID)},

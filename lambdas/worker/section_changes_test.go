@@ -66,6 +66,10 @@ func TestSectionBreakdownThroughQC(t *testing.T) {
 	original := sectionCandidate(1)
 	pdf := sectionPDF()
 	checkSections(t, original, pdf, 1)
+
+	// The same evidence must suffice when there is no legacy amount or breakdown.
+	original.BudgetImpact, original.BudgetType, original.BudgetBreakdown = 0, "AUCUN", nil
+	checkSections(t, original, pdf, 1)
 }
 
 func checkSections(t *testing.T, original *GeminiResult, pdf []byte, changePage int) {

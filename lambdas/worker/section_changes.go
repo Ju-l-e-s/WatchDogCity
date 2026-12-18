@@ -20,17 +20,9 @@ var printedYear = regexp.MustCompile(`\b20[0-9] ?[0-9]\b`)
 // digest refer to the same candidate. Only inspect the cited page and the
 // preceding page, where an explanation may precede the operative decision.
 func recoverSectionChanges(ctx context.Context, pdf []byte, r *GeminiResult) error {
-	if len(r.BudgetBreakdown) != 2 {
-		return nil
-	}
-	var pair []*shared.SourceFact
-	for i := range r.CriticalFacts {
-		f := &r.CriticalFacts[i]
-		if f.Money != nil {
-			pair = append(pair, f)
-		}
-	}
-	if len(pair) != 2 || pair[0].Evidence.Page != pair[1].Evidence.Page {
+	pair := sectionAmounts(r, false)
+	if len(pair) != 2 || !sameSectionBasis(pair[0], pair[1]) || pair[0].Evidence.Page != pair[1].Evidence.Page ||
+		*pair[0].Money.Cents%100 != 0 || *pair[1].Money.Cents%100 != 0 {
 		return nil
 	}
 	var additions []shared.SourceFact

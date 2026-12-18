@@ -88,12 +88,32 @@ func explainedBySeparateAmounts(r *GeminiResult) bool {
 	if len(r.BudgetChanges) != 0 {
 		return false
 	}
-	var amounts []*shared.SourceFact
+	amounts := sectionAmounts(r, true)
 	matches := 0
+	for i, a := range amounts {
+		for _, b := range amounts[:i] {
+			if !sameSectionBasis(a, b) {
+				continue
+			}
+			x, y := a.Money, b.Money
+			if (*x.Cents+*y.Cents+50)/100 == r.BudgetImpact {
+				if len(r.BudgetBreakdown) > 0 && !exactSectionBreakdown(r.BudgetBreakdown, a, b) {
+					return false
+				}
+				matches++
+			}
+		}
+	}
+	return matches == 1
+}
+
+// For recovery, an existing variation rules out adding another pair.
+func sectionAmounts(r *GeminiResult, allowVariations bool) []*shared.SourceFact {
+	var amounts []*shared.SourceFact
 	for i := range r.CriticalFacts {
 		a := &r.CriticalFacts[i]
 		if a.Kind == "DISCREPANCY" || a.Status == "INCERTAIN" {
-			return false
+			return nil
 		}
 		x := a.Money
 		if x == nil {
@@ -102,28 +122,25 @@ func explainedBySeparateAmounts(r *GeminiResult) bool {
 		if !validPassage(a.Evidence) || a.Audience == "EXTRACTION" || !validCents(x.Cents) || *x.Cents == 0 ||
 			!containsValue([]string{"MONTANT", "TOTAL"}, x.Role) || len(x.TotalOf) > 0 ||
 			!containsValue([]string{"INVESTISSEMENT", "FONCTIONNEMENT"}, x.Category) {
-			return false
+			return nil
 		}
 		// A signed variation is evidence, never a component of the annual sum.
 		if variationLabel.MatchString(a.Label) || *x.Cents < 0 {
+			if !allowVariations {
+				return nil
+			}
 			continue
-		}
-		for _, b := range amounts {
-			y := b.Money
-			if x.Category == y.Category || x.Role != y.Role || a.Status != b.Status || strings.EqualFold(strings.TrimSpace(a.Label), strings.TrimSpace(b.Label)) ||
-				strings.TrimSpace(x.Period) == "" || x.Period != y.Period || x.Basis != y.Basis {
-				continue
-			}
-			if (*x.Cents+*y.Cents+50)/100 == r.BudgetImpact {
-				if len(r.BudgetBreakdown) > 0 && !exactSectionBreakdown(r.BudgetBreakdown, a, b) {
-					return false
-				}
-				matches++
-			}
 		}
 		amounts = append(amounts, a)
 	}
-	return matches == 1
+	return amounts
+}
+
+func sameSectionBasis(a, b *shared.SourceFact) bool {
+	x, y := a.Money, b.Money
+	return x.Category != y.Category && x.Role == y.Role && a.Status == b.Status &&
+		!strings.EqualFold(strings.TrimSpace(a.Label), strings.TrimSpace(b.Label)) &&
+		strings.TrimSpace(x.Period) != "" && x.Period == y.Period && x.Basis == y.Basis
 }
 
 var variationLabel = regexp.MustCompile(`(?i)\b(?:hausse|baisse|variation|augmentation|diminution|majoration|minoration|réduction|écart)s?\b`)

@@ -215,6 +215,9 @@ func TestSeparateAmountsNewsletterCoverage(t *testing.T) {
 		facts.Facts = append(facts.Facts, SourceFact{ID: label, Kind: "FINANCE", Audience: "SITE", Label: label, Money: &SourceMoney{Role: "MONTANT", Cents: new(int64(i+1) * 101)}})
 	}
 	cold := []ColdDeliberation{{ID: "test.pdf", BudgetType: "AUCUN", SourceFacts: facts}}
+	if validateNewsletterSourceLinks(&NewsletterParams{}, cold) == nil {
+		t.Fatal("missing multi-amount decision accepted")
+	}
 	prompt := buildColdNewsletterPrompt("", "", cold, coldNewsletterStats{}, "", 0, 0)
 	if strings.Contains(prompt, "Budget: 0€") || !strings.Contains(prompt, "Plusieurs montants distincts") {
 		t.Fatal("misleading budget input")

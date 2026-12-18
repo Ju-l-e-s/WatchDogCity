@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/watchdog/shared"
@@ -84,7 +85,7 @@ func matchesBudgetType(category, budgetType string) bool {
 // a missing total. Only discard a positive scalar explained by exactly one
 // investment/operating pair on the same basis, at the same stage and period.
 func explainedBySeparateAmounts(r *GeminiResult) bool {
-	if len(r.BudgetBreakdown) != 0 || len(r.BudgetChanges) != 0 {
+	if len(r.BudgetChanges) != 0 {
 		return false
 	}
 	var amounts []*shared.SourceFact
@@ -103,19 +104,46 @@ func explainedBySeparateAmounts(r *GeminiResult) bool {
 			!containsValue([]string{"INVESTISSEMENT", "FONCTIONNEMENT"}, x.Category) {
 			return false
 		}
+		// A signed variation is evidence, never a component of the annual sum.
+		if variationLabel.MatchString(a.Label) || *x.Cents < 0 {
+			continue
+		}
 		for _, b := range amounts {
 			y := b.Money
 			if x.Category == y.Category || x.Role != y.Role || a.Status != b.Status || strings.EqualFold(strings.TrimSpace(a.Label), strings.TrimSpace(b.Label)) ||
-				strings.TrimSpace(x.Period) == "" || x.Period != y.Period || x.Basis != y.Basis || *x.Cents <= 0 || *y.Cents <= 0 {
+				strings.TrimSpace(x.Period) == "" || x.Period != y.Period || x.Basis != y.Basis {
 				continue
 			}
 			if (*x.Cents+*y.Cents+50)/100 == r.BudgetImpact {
+				if len(r.BudgetBreakdown) > 0 && !exactSectionBreakdown(r.BudgetBreakdown, a, b) {
+					return false
+				}
 				matches++
 			}
 		}
 		amounts = append(amounts, a)
 	}
 	return matches == 1
+}
+
+var variationLabel = regexp.MustCompile(`(?i)\b(?:hausse|baisse|variation|augmentation|diminution|majoration|minoration|réduction|écart)s?\b`)
+
+// A breakdown is retained for review, not added to the two documented amounts.
+// Each named section must occur exactly once, in either order, without rounding.
+func exactSectionBreakdown(rows []BudgetBreakdownItem, a, b *shared.SourceFact) bool {
+	if len(rows) != 2 {
+		return false
+	}
+	matches := func(row BudgetBreakdownItem, f *shared.SourceFact) bool {
+		label := strings.ToUpper(row.Label)
+		other := "INVESTISSEMENT"
+		if f.Money.Category == other {
+			other = "FONCTIONNEMENT"
+		}
+		return strings.Contains(label, f.Money.Category) && !strings.Contains(label, other) && !variationLabel.MatchString(row.Label) &&
+			*f.Money.Cents%100 == 0 && row.Amount == *f.Money.Cents/100
+	}
+	return matches(rows[0], a) && matches(rows[1], b) || matches(rows[0], b) && matches(rows[1], a)
 }
 
 // Keep the numeric comparison in the existing rejection reason. Free text

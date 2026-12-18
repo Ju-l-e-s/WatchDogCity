@@ -76,7 +76,7 @@ func TestPilotTwoBudgetNoteAndVoteReplay(t *testing.T) {
 			reply := pilotTwoReply(t, replies, row.id, "pdf_extract")
 			raw, err := parseGeminiResponse(reply.Text)
 			require.NoError(t, err)
-			prepared, err := validatePDFExtraction(factCheckResponse(reply.Text), pdf)
+			prepared, err := validatePDFExtraction(t.Context(), factCheckResponse(reply.Text), pdf)
 			require.NoError(t, err)
 			require.Equal(t, digest(pdf), prepared.SourceFacts.PDFSHA256)
 			row.test(t, raw, prepared)

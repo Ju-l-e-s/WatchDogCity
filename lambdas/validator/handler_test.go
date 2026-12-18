@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -1679,5 +1681,71 @@ func TestSiteProgressAndIsolation(t *testing.T) {
 	c.ExpectedPDFIDs[2] = "changed.pdf"
 	if h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID, SiteOnly: true}) == nil {
 		t.Fatal("manifest switched")
+	}
+}
+
+// Both newsletter stages return synthetic responses without network access.
+type contradictoryNewsletter struct{}
+
+func (contradictoryNewsletter) RoundTrip(req *http.Request) (*http.Response, error) {
+	text := `{"adopted":[{"source_id":"a.pdf","tag":"Budget","title":"Projet","context":"La ville approuve le projet. Le vote compte deux voix contre.","budget":"1000"}],"tensions":[],"briefs":[]}`
+	if strings.Contains(req.URL.Path, shared.GeminiFlashModel) {
+		text = `{"supported":false,"issues":[{"kind":"CONTRADICTION","location":"adopted[0].context","claim":"Deux voix contre","reason":"Le vote est unanime."}]}`
+	}
+	body := fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, text)
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestNewsletterFactCheckQuarantinePreservesCompleteSite(t *testing.T) {
+	c := okCouncilRec()
+	c.TotalPdfs, c.ProcessedPdfs = 1, 1
+	c.ExpectedPDFIDs = []string{"a.pdf"}
+	row := reviewedRow(t, "a.pdf")
+	db := &mockDDB{
+		getItemFn: func(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+			return &dynamodb.GetItemOutput{Item: marshalCouncil(c)}, nil
+		},
+		queryFn: func(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+			return &dynamodb.QueryOutput{Items: []map[string]ddbtypes.AttributeValue{row}}, nil
+		},
+		scanFn: func(context.Context, *dynamodb.ScanInput, ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
+			return &dynamodb.ScanOutput{}, nil
+		},
+	}
+	calls := &mockLambda{}
+	h := makeHandler(db, calls, nil)
+	h.geminiDeps = shared.GeminiDeps{APIKey: "offline-fixture", Model: shared.PDFExtractionModel, FactCheckModel: shared.GeminiFlashModel, HTTPClient: &http.Client{Transport: contradictoryNewsletter{}}}
+	if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(db.updateItemCalls) != 3 {
+		t.Fatalf("expected claim, site approval and quarantine, got %d writes", len(db.updateItemCalls))
+	}
+	site, q := db.updateItemCalls[1], db.updateItemCalls[2]
+	var a shared.SiteApproval
+	if err := attributevalue.Unmarshal(site.ExpressionAttributeValues[":site"], &a); err != nil {
+		t.Fatal(err)
+	}
+	if !a.Complete || !a.Matches(c.ExpectedPDFIDs, c.TotalPdfs) || a.Files["a.pdf"] != shared.SiteFingerprint(row) || !strings.Contains(*site.UpdateExpression, "site_publish_pending") {
+		t.Fatal("complete documentary approval missing")
+	}
+	c.QcStatus = q.ExpressionAttributeValues[":q"].(*ddbtypes.AttributeValueMemberS).Value
+	if c.QcStatus != "QUARANTINED" || !strings.Contains(*q.UpdateExpression, "qc_status = :q") ||
+		!strings.Contains(q.ExpressionAttributeValues[":v"].(*ddbtypes.AttributeValueMemberS).Value, "N1_NEWSLETTER_CONTRADICTION") ||
+		strings.Contains(*q.UpdateExpression, "site_") || strings.Contains(*q.UpdateExpression, "newsletter_") {
+		t.Fatal("newsletter contradiction must quarantine only the editorial path")
+	}
+	if len(calls.invokeCalls) != 1 || *calls.invokeCalls[0].FunctionName != "publisher-fn" {
+		t.Fatal("only the Publisher may be invoked")
+	}
+
+	// If the first upload was interrupted, recovery after quarantine still
+	// uses the exact approval and must never dispatch the rejected newsletter.
+	c.Site, c.SitePending = &a, true
+	if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID, SiteOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(db.updateItemCalls) != 3 || len(calls.invokeCalls) != 2 || *calls.invokeCalls[1].FunctionName != "publisher-fn" {
+		t.Fatal("quarantine prevented independent site recovery")
 	}
 }

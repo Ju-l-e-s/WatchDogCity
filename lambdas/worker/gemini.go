@@ -229,6 +229,10 @@ func ptrFloat32(f float32) *float32 { return &f }
 func ptrInt32(i int32) *int32       { return &i }
 
 func analyzeWithGemini(ctx context.Context, apiKey string, pdfBytes []byte) (*GeminiResult, error) {
+	return (*pdfSession)(nil).extract(ctx, apiKey, pdfBytes)
+}
+
+func (s *pdfSession) extract(ctx context.Context, apiKey string, pdfBytes []byte) (*GeminiResult, error) {
 	modelName := os.Getenv("GEMINI_MODEL")
 	if modelName == "" {
 		modelName = shared.PDFExtractionModel
@@ -247,13 +251,15 @@ func analyzeWithGemini(ctx context.Context, apiKey string, pdfBytes []byte) (*Ge
 	}
 
 	cfg := shared.GeminiJSONConfig(modelName, genai.ThinkingLevelMinimal, deliberationSchema, pdfExtractionMaxTokens)
-	resp, err := shared.CallGeminiWithRetry(ctx, shared.ObserveGemini("pdf_extract", modelName, cfg, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
-		return client.Models.GenerateContent(ctx, modelName, pdfExtractionContents(pdfBytes), cfg)
-	}), 4)
+	resp, err := s.generate(ctx, client, "pdf_extract", modelName, pdfExtractionContents(pdfBytes), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("gemini generate: %w", err)
 	}
-	return validatePDFExtraction(ctx, resp, pdfBytes)
+	result, err := s.prepare(ctx, resp, pdfBytes)
+	if s != nil && err != nil && !isSubstantiveFactCheckRejection(err) {
+		return nil, fmt.Errorf("%w: invalid extraction: %v", errFactCheckReview, err)
+	}
+	return result, err
 }
 
 const pdfExtractionMaxTokens = 8192
@@ -279,6 +285,10 @@ func pdfExtractionContents(pdfBytes []byte) []*genai.Content {
 }
 
 func validatePDFExtraction(ctx context.Context, resp *genai.GenerateContentResponse, pdfBytes []byte) (*GeminiResult, error) {
+	return (*pdfSession)(nil).prepare(ctx, resp, pdfBytes)
+}
+
+func (s *pdfSession) prepare(ctx context.Context, resp *genai.GenerateContentResponse, pdfBytes []byte) (*GeminiResult, error) {
 	raw, err := shared.GeminiJSONText(resp)
 	if err != nil {
 		return nil, err
@@ -294,7 +304,9 @@ func validatePDFExtraction(ctx context.Context, resp *genai.GenerateContentRespo
 	originalImpact, originalType := result.BudgetImpact, result.BudgetType
 	originalBudgetNote := strings.TrimSpace(result.BudgetNote)
 	if err := projectBudgetNote(result); err != nil {
-		return nil, err
+		if err := s.repairRounding(ctx, result, err); err != nil {
+			return nil, err
+		}
 	}
 	if err := recoverSectionChanges(ctx, pdfBytes, result); err != nil {
 		return nil, err

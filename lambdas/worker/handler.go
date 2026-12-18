@@ -35,6 +35,7 @@ type WorkerHandler struct {
 }
 
 type SQSPayload struct {
+	owner     string // internal lease, never supplied by SQS
 	CouncilID string `json:"council_id"`
 	PDFTitle  string `json:"pdf_title"`
 	PDFURL    string `json:"pdf_url"`
@@ -86,18 +87,26 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 	if err != nil {
 		return nil, nil, err
 	}
+	s, err := h.loadSession(ctx, msg, pdf)
+	if err != nil {
+		return nil, pdf, err
+	}
 	key := os.Getenv("GEMINI_API_KEY")
 	table := os.Getenv("COUNCILS_TABLE")
+	priorCalls := len(s.Calls)
 	gemCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	result, err := analyzeWithGemini(gemCtx, key, pdf)
+	result, err := s.extract(gemCtx, key, pdf)
 	cancel()
 	if err == nil {
-		if e := shared.RecordGeminiSuccess(ctx, h.ddb, table); e != nil {
-			log.Printf("record Gemini success: %v", e)
-		}
 		checkCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		err = verifyFactsWithGemini(checkCtx, key, pdf, result)
+		err = s.verify(checkCtx, key, pdf, result)
 		cancel()
+		if errors.Is(err, errResume) {
+			return nil, pdf, err
+		}
+		if errors.Is(err, errFactCheckIncomplete) {
+			err = fmt.Errorf("%w: %v", errFactCheckReview, err)
+		}
 		if err != nil {
 			outcome := "technical"
 			if errors.Is(err, errFactCheckRejected) {
@@ -116,13 +125,18 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 		}
 		return nil, pdf, err
 	}
+	if len(s.Calls) > priorCalls {
+		if e := shared.RecordGeminiSuccess(ctx, h.ddb, table); e != nil {
+			log.Printf("record Gemini success: %v", e)
+		}
+	}
 	result.FactCheckModel = factCheckModel()
 	result.FactCheckedAt = time.Now().UTC().Format(time.RFC3339)
 	return result, pdf, nil
 }
 
 func (h *WorkerHandler) processPDF(ctx context.Context, msg SQSPayload, review pdfReview) error {
-	if msg.CouncilID == "" || msg.PDFURL == "" {
+	if msg.CouncilID == "" || strings.HasPrefix(msg.CouncilID, "metadata#") || msg.PDFURL == "" {
 		return errors.New("missing council_id or pdf_url")
 	}
 	owner := rand.Text()
@@ -142,26 +156,8 @@ func (h *WorkerHandler) processPDF(ctx context.Context, msg SQSPayload, review p
 		}
 		return fmt.Errorf("claim PDF review: %w", err)
 	}
+	msg.owner = owner
 	result, pdf, err := review(ctx, msg)
-	if errors.Is(err, errUnmatchedBudget) {
-		// Only a projection mismatch before verification may use one SQS retry.
-		// Consume it atomically, even across a new SQS message or a cold start.
-		u := attemptUpdate(msg, owner)
-		u.ExpressionAttributeNames["#retry"] = reviewHoldField(msg) + "_repair"
-		u.ExpressionAttributeValues[":yes"] = &types.AttributeValueMemberBOOL{Value: true}
-		_, writeErr := h.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-			TableName: u.TableName, Key: u.Key, ExpressionAttributeNames: u.ExpressionAttributeNames, ExpressionAttributeValues: u.ExpressionAttributeValues,
-			ConditionExpression: aws.String("#hold = :owner AND attribute_not_exists(#retry)"),
-			UpdateExpression:    aws.String("SET #retry = :yes REMOVE #hold, #until DELETE pdf_reviews_pending :ids"),
-		})
-		if writeErr == nil {
-			return fmt.Errorf("retry budget extraction: %w", err)
-		}
-		var conflict *types.ConditionalCheckFailedException
-		if !errors.As(writeErr, &conflict) {
-			return writeErr
-		}
-	}
 	if isSubstantiveFactCheckRejection(err) {
 		// Never release the claim on this path, including on an ambiguous write response.
 		return h.finishAttempt(ctx, msg, owner, pdf, err)

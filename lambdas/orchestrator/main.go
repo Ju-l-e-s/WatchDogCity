@@ -558,6 +558,9 @@ func (o *orchestrator) reconcileQC(ctx context.Context) error {
 	var failures []error
 	for _, item := range items {
 		id := item["council_id"].(*types.AttributeValueMemberS).Value
+		if strings.HasPrefix(id, "metadata#") {
+			continue
+		}
 		payload, _ := json.Marshal(map[string]string{"council_id": id})
 		_, err := o.lambda.Invoke(ctx, &awslambda.InvokeInput{FunctionName: aws.String(o.validatorFnName), InvocationType: lambdatypes.InvocationTypeEvent, Payload: payload})
 		if err != nil {

@@ -22,7 +22,7 @@ Le projet repose sur une infrastructure **100% Serverless** sur AWS, gérée via
 - **Données du site** : `data.json` en production est écrit uniquement par le Publisher. Le déploiement CDK met à jour les autres fichiers statiques et vérifie ensuite que `data.json` existe toujours dans S3.
 
 - **Frontend** : site statique dont les styles sont générés avec Tailwind CSS.
-- **Stockage** : DynamoDB pour les données structurées et S3 pour le site statique. Le Worker télécharge les PDF depuis le site municipal.
+- **Stockage** : DynamoDB pour les données structurées et S3 pour le site statique. Le Worker télécharge les PDF depuis le site municipal. Les réponses privées du Worker sont réutilisables pendant 30 jours dans les entrées `metadata#pdf#` de la table des conseils. Le TTL ne concerne ni les cinq tentatives ni la réservation de correction unique. Une vérification tronquée reprend à 8 192 tokens au lieu de 4 096.
 - **Sécurité** : Protection Cloudflare Turnstile et WAF pour minimiser les coûts et bloquer les spams.
 - **Monitoring** : Dashboard CloudWatch personnalisé pour le suivi des erreurs et des coûts en temps réel.
 

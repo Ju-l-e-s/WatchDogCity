@@ -1,0 +1,158 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/stretchr/testify/require"
+)
+
+// Synthetic PDF and model responses. Exercise the real SDK, expiry, SQS
+// redelivery and the conditional commit without any external calls.
+func TestPrivateReviewResume(t *testing.T) {
+	for _, mode := range []string{"max", "twice", "repair", "rejected", "invalid report", "expired", "changed PDF"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://fixture.invalid")
+			t.Setenv("GEMINI_API_KEY", "fixture")
+			db := newConcurrentMock(1)
+			msg := SQSPayload{CouncilID: "C", PDFURL: "https://fixture.invalid/source.pdf"}
+			field := reviewHoldField(msg)
+			run := func() error { h := WorkerHandler{ddb: db}; return h.processPDF(t.Context(), msg, h.reviewPDF) }
+			original := sectionCandidate(1)
+			original.BudgetImpact, original.BudgetType, original.BudgetBreakdown, original.BudgetNote = 0, "AUCUN", nil, ""
+			original.CriticalFacts = reviewCandidate().CriticalFacts
+			original.Summary = "Le conseil refuse la décision."
+			wire, err := json.Marshal(original)
+			require.NoError(t, err)
+			report := fundingFixtureResponse(t, original.CriticalFacts, false, []fundingCoverageCheck{})
+			var bad factCheckResult
+			require.NoError(t, json.Unmarshal([]byte(report), &bad))
+			bad.Findings = []factCheckFinding{{Field: "summary", Claim: original.Summary, Reason: "Erreur de verbe", Kind: "CONTRADICTION", Resolution: "BLOCK", Evidence: &original.CriticalFacts[0].Evidence}}
+			rejected, err := json.Marshal(bad)
+			require.NoError(t, err)
+			pdf := string(sectionPDF())
+			var limits []int
+			transport := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = transport })
+			http.DefaultTransport = workerMigrationTransport(func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, "fixture.invalid", req.URL.Host)
+				reply := func(body string) *http.Response {
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}
+				}
+				if req.Method == "GET" {
+					return reply(pdf), nil
+				}
+				var b struct{ GenerationConfig struct{ MaxOutputTokens int } }
+				body, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				require.NoError(t, json.Unmarshal(body, &b))
+				n := b.GenerationConfig.MaxOutputTokens
+				limits = append(limits, n)
+				finish, text := "STOP", report
+				switch {
+				case len(limits) == 1:
+					text = string(wire)
+				case mode == "invalid report":
+					text = "{}"
+				case mode == "repair" || mode == "rejected":
+					switch len(limits) {
+					case 2:
+						text = string(rejected)
+					case 3:
+						text = `{"before":"refuse","after":"approuve"}`
+					case 4:
+						require.Contains(t, string(body), "Le conseil approuve la décision.")
+						if mode == "rejected" {
+							text = string(rejected)
+						}
+					}
+				case len(limits) == 2 || mode == "twice":
+					finish, text = "MAX_TOKENS", "{"
+				}
+				return reply(fmt.Sprintf(`{"candidates":[{"finishReason":"%s","content":{"parts":[{"text":%q}]}}]}`, finish, text)), nil
+			})
+			if mode == "invalid report" {
+				require.NoError(t, run())
+				require.NotNil(t, db.council[field])
+				require.Nil(t, db.council[field+"_repair"])
+				require.Equal(t, []int{8192, 4096, 4096}, limits)
+				return
+			}
+			require.ErrorIs(t, run(), errResume)
+			require.Zero(t, db.processed)
+			require.True(t, strings.HasPrefix(db.private["council_id"].(*types.AttributeValueMemberS).Value, "metadata#pdf#"))
+			require.Nil(t, db.private["qc_status"])
+			require.Nil(t, db.council["pdf_expires_at"])
+			if mode == "expired" {
+				db.private["pdf_expires_at"] = &types.AttributeValueMemberN{Value: "1"}
+			}
+			if mode == "changed PDF" {
+				pdf += "changed"
+			}
+			require.NoError(t, run())
+			require.Equal(t, "2", db.council[field+"_tries"].(*types.AttributeValueMemberN).Value)
+			switch mode {
+			case "expired", "changed PDF":
+				require.Equal(t, []int{8192, 4096}, limits)
+			case "repair", "rejected":
+				require.Equal(t, []int{8192, 4096, 1024, 4096}, limits)
+				require.NotNil(t, db.council[field+"_repair"])
+			default:
+				require.Equal(t, []int{8192, 4096, 8192}, limits)
+			}
+			if mode == "repair" || mode == "max" {
+				require.Equal(t, 1, db.processed)
+				d := db.delibs["source.pdf"]
+				require.Nil(t, d["pdf_review"])
+				if mode == "repair" {
+					require.Equal(t, "Le conseil approuve la décision.", d["summary"].(*types.AttributeValueMemberS).Value)
+				}
+			} else {
+				require.Zero(t, db.processed)
+				require.NotNil(t, db.council["pdf_review_held"])
+			}
+			require.NoError(t, run())
+			require.Equal(t, "2", db.council[field+"_tries"].(*types.AttributeValueMemberN).Value)
+		})
+	}
+}
+
+func TestRoundingAndDurableRepair(t *testing.T) {
+	db := newConcurrentMock(1)
+	h := WorkerHandler{ddb: db}
+	msg := SQSPayload{CouncilID: "C", PDFURL: "A.pdf", owner: "worker"}
+	ctx := context.Background()
+	require.NoError(t, h.claimReview(ctx, msg, msg.owner))
+	pdf := sectionPDF()
+	s, err := h.loadSession(ctx, msg, pdf)
+	require.NoError(t, err)
+	r := sectionCandidate(1)
+	r.BudgetBreakdown = nil
+	r.CriticalFacts = r.CriticalFacts[:2]
+	m := r.CriticalFacts[1].Money
+	m.Category = "DEPENSE"
+	*m.Cents += 54
+	r.BudgetImpact = *m.Cents / 100
+	wire, err := json.Marshal(r)
+	require.NoError(t, err)
+	response := factCheckResponse(string(wire))
+	s.Calls = []pdfReply{{Stage: "pdf_extract", Response: response}}
+	fixed, err := s.prepare(ctx, response, pdf)
+	require.NoError(t, err)
+	require.Equal(t, r.BudgetImpact+1, fixed.BudgetImpact)
+	require.Equal(t, r.CriticalFacts, fixed.CriticalFacts)
+	require.False(t, fixed.SourceFacts.Reviewed())
+	db.private = nil // asynchronous TTL deletion
+	session, err := h.loadSession(ctx, msg, pdf)
+	require.NoError(t, err)
+	require.ErrorIs(t, session.reserveRepair(ctx), errFactCheckReview)
+	require.Equal(t, "1", db.council[reviewHoldField(msg)+"_tries"].(*types.AttributeValueMemberN).Value)
+	require.NoError(t, h.finishAttempt(ctx, msg, msg.owner, nil, nil))
+	require.Error(t, s.save(ctx))
+}

@@ -126,7 +126,7 @@ func completePDFReview(ctx context.Context, report factCheckResult, facts []shar
 	// With no such finding, transport and malformed replies remain retryable.
 	findings := report.Findings
 	defer func() {
-		if reviewErr == nil || isSubstantiveFactCheckRejection(reviewErr) {
+		if reviewErr == nil || errors.Is(reviewErr, errResume) || isSubstantiveFactCheckRejection(reviewErr) {
 			return
 		}
 		for _, f := range findings {

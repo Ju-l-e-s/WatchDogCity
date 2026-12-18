@@ -385,8 +385,8 @@ func (h *ValidatorHandler) handleQuarantine(ctx context.Context, councilID strin
 		log.Printf("council %s: quarantine already written", councilID)
 	}
 
-	// CloudWatch EMF structured log — Lambda flushes this as an embedded metric.
-	log.Printf(`{"_aws":{"Timestamp":%d,"CloudWatchMetrics":[{"Namespace":"Watchdog","Dimensions":[["CouncilID"]],"Metrics":[{"Name":"QcQuarantined","Unit":"Count"}]}]},"CouncilID":%q,"QcQuarantined":1}`,
+	// EMF requires one JSON object per line without the Go logger timestamp.
+	fmt.Printf(`{"_aws":{"Timestamp":%d,"CloudWatchMetrics":[{"Namespace":"Watchdog","Dimensions":[[]],"Metrics":[{"Name":"QcQuarantined","Unit":"Count"}]}]},"CouncilID":%q,"QcQuarantined":1}`+"\n",
 		time.Now().UnixMilli(), councilID)
 	log.Printf("council %s QUARANTINED — %d violations", councilID, len(verdict.Violations))
 	for _, v := range verdict.Violations {

@@ -23,13 +23,13 @@ Le projet repose sur une infrastructure **100% Serverless** sur AWS, gérée via
 
 - **Frontend** : site statique dont les styles sont générés avec Tailwind CSS.
 - **Stockage** : DynamoDB pour les données structurées et S3 pour le site statique. Le Worker télécharge les PDF depuis le site municipal. Les réponses privées du Worker sont réutilisables pendant 30 jours dans les entrées `metadata#pdf#` de la table des conseils. Le TTL ne concerne ni les cinq tentatives ni la réservation de correction unique. Une vérification tronquée reprend à 8 192 tokens au lieu de 4 096.
-- **Sécurité** : Protection Cloudflare Turnstile et WAF pour minimiser les coûts et bloquer les spams.
-- **Monitoring** : Dashboard CloudWatch personnalisé pour le suivi des erreurs et des coûts en temps réel.
+- **Exploitation**. Le [guide de récupération](docs/technical_handover.md) décrit les alertes, les vérifications et les limites de restauration. Le [schéma du pipeline](ARCHITECTURE.md) détaille les contrôles du Validator.
 
-Une fiche comptée déclenche l’agrégateur via DynamoDB Streams. Lorsque toute la séance est comptée, le Validator décide de son approbation. Une suspension documentaire conserve les fiches et bloque la publication de la séance. Une reprise technique après approbation utilise les paramètres de newsletter enregistrés.
+## Suivi et coûts
 
-## 📈 Suivi des Coûts
-Le tableau de bord AWS suit les erreurs et les métriques Gemini disponibles. Les logs `gemini_attempt` donnent les modèles, durées et compteurs par tentative, dont les tokens de raisonnement lorsque Gemini les renvoie.
+Les secrets GitHub Actions `OPS_EMAIL` (alertes) et `ADMIN_EMAIL` (contact) alimentent le déploiement CDK. Pour une synthèse locale, fournir des adresses fictives et un ARN ACM de test. Ne jamais publier les fichiers générés dans `cdk.out`.
+
+Le budget AWS de 2 USD par mois couvre le compte entier. Il avertit par courriel lorsque le coût réel dépasse 1 ou 2 USD, ou que la prévision dépasse 2 USD. Aucune suspension automatique. Vérifier séparément les [dépenses Gemini](https://aistudio.google.com/spend). Les journaux `gemini_attempt` indiquent la consommation par appel. Utiliser `total_tokens` sans y ajouter à nouveau les tokens de réflexion.
 
 ## 🔧 Installation & Maintenance
 ### Vérifications locales
@@ -45,14 +45,13 @@ Le tableau de bord AWS suit les erreurs et les métriques Gemini disponibles. Le
 
 Pour déployer, ouvrir une pull request vers `main`, attendre les vérifications requises et fusionner après autorisation. La fusion déclenche le pipeline AWS défini dans [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). Les pushes directs sur `main` et les dérogations à sa protection sont interdits. La commande `make deploy` reste réservée aux interventions AWS explicitement autorisées et nécessite une configuration AWS valide et `ACM_CERTIFICATE_ARN`.
 
-Pour le détail des flux de données et des règles de validation, voir [`ARCHITECTURE.md`](ARCHITECTURE.md). Le [guide de transfert technique](docs/technical_handover.md) explique les choix et le fonctionnement du projet.
 
 ### Configuration et outillage
 
 - **Production.** Le CDK configure les quatre modèles à partir des variables `GEMINI_PDF_EXTRACT_MODEL`, `GEMINI_PDF_VERIFY_MODEL`, `GEMINI_NEWSLETTER_WRITE_MODEL` et `GEMINI_NEWSLETTER_VERIFY_MODEL`. La configuration ville [`cdk/cities/begles.json`](cdk/cities/begles.json) fournit le bucket S3 existant au CDK et au contrôle post-déploiement.
 - **Maintenance.** [`scripts/`](scripts/) regroupe les outils de backfill, restauration et corrections ponctuelles. `make logs-worker` et les autres cibles `logs-*` résolvent le nom physique de la Lambda avec la configuration AWS active. `make update-data` invoque l’Orchestrator réel et requiert l’autorisation d’intervention.
 - **Diagnostics.** `scripts/localtest/run_worker_factcheck.py` lit la clé Worker dans AWS et lance des essais Gemini en local. `go run . article` et `go run . newsletter` sont également des essais Gemini réels. L’aperçu `newsletter-test --fixture` est le chemin local sans appel externe.
-- **Régressions et archives.** Le [corpus Worker](lambdas/worker/corpus/README.md) contient les fixtures PDF synthétiques exécutées hors ligne et les empreintes distinctes des sources. Avant de versionner un document ou une sortie IA, appliquer les [règles de confidentialité](AGENTS.md#données-du-dépôt-public). Les prototypes, protocoles, résultats et anciens bancs sont dans l’[archive Gemini](docs/archive/gemini-2026-11/README.md). Le [rapport d’inventaire](docs/AUDIT_INVENTAIRE_CODE_2026-11-29.md) décrit l’état antérieur au rangement, et l’[analyse des reprises](ARCHITECTURE.md#5-reprises-et-blocages-à-traiter) décrit les améliorations proposées.
+- **Régressions et archives.** Le [corpus Worker](lambdas/worker/corpus/README.md) contient les fixtures PDF synthétiques exécutées hors ligne et les empreintes distinctes des sources. Avant de versionner un document ou une sortie IA, appliquer les [règles de confidentialité](AGENTS.md#données-du-dépôt-public). Les prototypes, protocoles, résultats et anciens bancs sont dans l’[archive Gemini](docs/archive/gemini-2026-11/README.md). Le [rapport d’inventaire](docs/AUDIT_INVENTAIRE_CODE_2026-11-29.md) décrit l’état antérieur au rangement, et le [guide de récupération](docs/technical_handover.md) décrit les reprises en service.
 
 ### Pilote sur une séance en mode brouillon
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -117,6 +118,9 @@ type deliberationRec struct {
 
 func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEvent) (resultErr error) {
 	councilID := event.CouncilID
+	if strings.HasPrefix(councilID, "metadata#") {
+		return nil
+	}
 	if event.RefreshNewsletter {
 		return h.refreshApprovedNewsletter(ctx, councilID)
 	}

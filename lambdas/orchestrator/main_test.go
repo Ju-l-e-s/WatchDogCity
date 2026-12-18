@@ -296,7 +296,7 @@ func (m *recoveryLambda) Invoke(_ context.Context, in *awslambda.InvokeInput, _ 
 }
 
 func TestRecoveryIndependentOfListing(t *testing.T) {
-	db := &mockDDB{scanItems: []map[string]types.AttributeValue{{"council_id": &types.AttributeValueMemberS{Value: "C"}}}}
+	db := &mockDDB{scanItems: []map[string]types.AttributeValue{{"council_id": &types.AttributeValueMemberS{Value: "C"}}, {"council_id": &types.AttributeValueMemberS{Value: "metadata#pdf#private"}}}}
 	client := &recoveryLambda{}
 	o := orchestrator{ddb: db, lambda: client, validatorFnName: "validator", scraper: &mockScraper{}}
 	require.NoError(t, o.handle(context.Background(), OrchestratorEvent{}))

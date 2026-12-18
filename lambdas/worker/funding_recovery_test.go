@@ -210,3 +210,34 @@ func TestFundingRejectsUnprovedLinksAndUnsafeRepairs(t *testing.T) {
 		})
 	}
 }
+
+func TestFundingAdditionRequiresNewCoverage(t *testing.T) {
+	r, pdf := fundingCandidate(t, "D23-incomplet")
+	report := fundingReplay(t, "D23-incomplet", r)
+	raw, err := json.Marshal(report)
+	require.NoError(t, err)
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://fixture.invalid")
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved })
+	calls := 0
+	http.DefaultTransport = workerMigrationTransport(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, "fixture.invalid", req.URL.Host)
+		calls++
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, raw)))}, nil
+	})
+	h := WorkerHandler{ddb: newConcurrentMock(1)}
+	msg := SQSPayload{CouncilID: "C", PDFURL: "A.pdf", owner: "worker"}
+	ctx := t.Context()
+	require.NoError(t, h.claimReview(ctx, msg, msg.owner))
+	s, err := h.loadSession(ctx, msg, pdf)
+	require.NoError(t, err)
+	require.ErrorIs(t, s.verify(ctx, "fixture", pdf, r), errResume)
+	require.False(t, r.SourceFacts.Reviewed())
+	s, err = h.loadSession(ctx, msg, pdf)
+	require.NoError(t, err)
+	require.Len(t, s.Added, 5)
+	// A repeat of the old report cannot approve the added clauses.
+	require.Error(t, s.verify(ctx, "fixture", pdf, r))
+	require.False(t, r.SourceFacts.Reviewed())
+	require.Greater(t, calls, 1)
+}

@@ -35,6 +35,7 @@ class WatchdogStack(Stack):
         councils_table = dynamodb.Table(
             self, "CouncilsTable",
             table_name="watchdog-councils",
+            time_to_live_attribute="pdf_expires_at",
             partition_key=dynamodb.Attribute(name="council_id", type=dynamodb.AttributeType.STRING),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery=True, # Autorise la restauration à la seconde près
@@ -178,7 +179,7 @@ class WatchdogStack(Stack):
             batch_size=1,
             report_batch_item_failures=True,
         ))
-        councils_table.grant(worker, "dynamodb:GetItem", "dynamodb:UpdateItem")
+        councils_table.grant(worker, "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem")
         deliberations_table.grant(worker, "dynamodb:ConditionCheckItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem")
 
         # ── Lambda: Publisher ─────────────────────────────────────────────

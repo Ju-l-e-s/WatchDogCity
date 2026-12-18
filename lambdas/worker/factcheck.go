@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"sort"
@@ -136,13 +135,13 @@ func pdfFactCheckContents(pdf []byte, payload []byte, targets map[string]financi
 }
 
 func verifyFactsWithGemini(ctx context.Context, apiKey string, pdfBytes []byte, result *GeminiResult) error {
+	return (*pdfSession)(nil).verify(ctx, apiKey, pdfBytes, result)
+}
+
+func (s *pdfSession) verify(ctx context.Context, apiKey string, pdfBytes []byte, result *GeminiResult) error {
 	if result.SourceFacts == nil || result.SourceFacts.Version != shared.SourceFactsVersion ||
 		result.SourceFacts.PDFSHA256 != digest(pdfBytes) {
 		return fmt.Errorf("fact-check candidate has no matching PDF fingerprint")
-	}
-	payload, err := factCheckPayload(result)
-	if err != nil {
-		return fmt.Errorf("marshal fact-check payload: %w", err)
 	}
 	modelName := factCheckModel()
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
@@ -154,6 +153,24 @@ func verifyFactsWithGemini(ctx context.Context, apiKey string, pdfBytes []byte, 
 	if err != nil {
 		return fmt.Errorf("create fact-check client: %w", err)
 	}
+	if s != nil && len(s.Added) > 0 {
+		result.CriticalFacts = append(result.CriticalFacts, s.Added...)
+		if err := validateCriticalFacts(result); err != nil {
+			return fmt.Errorf("%w: %v", errFactCheckReview, err)
+		}
+	}
+	if s != nil && s.Repair != nil {
+		if err := s.applyRepair(ctx, client, pdfBytes, result); err != nil {
+			return err
+		}
+	}
+	payload, err := factCheckPayload(result)
+	if err != nil {
+		return err
+	}
+	if s != nil && len(s.Corrected) > 0 && digest(payload) != digest(s.Corrected) {
+		return fmt.Errorf("%w: corrected payload changed", errFactCheckReview)
+	}
 	targets := financialTargets(result)
 	contents, err := fundingFactCheckContents(pdfBytes, payload, targets, result.budgetNoteBeforeProjection)
 	if err != nil {
@@ -162,35 +179,55 @@ func verifyFactsWithGemini(ctx context.Context, apiKey string, pdfBytes []byte, 
 	parse := func(raw string) (factCheckResult, error) {
 		return parseFundingFactCheckResponse(raw, result.CriticalFacts)
 	}
-	cfg := shared.GeminiJSONConfig(modelName, genai.ThinkingLevelMedium, fundingFactCheckSchema(), 4096)
-	resp, raw, err := callFactCheckWithResponseRetry(ctx, result.CriticalFacts, parse, shared.ObserveGemini("pdf_verify", modelName, cfg, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
-		return client.Models.GenerateContent(ctx, modelName, contents, cfg)
-	}))
+	stage := "pdf_verify"
+	_, raw, err := callFactCheckWithResponseRetry(ctx, result.CriticalFacts, parse, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
+		cfg := shared.GeminiJSONConfig(modelName, genai.ThinkingLevelMedium, fundingFactCheckSchema(), 4096)
+		resp, err := s.generate(ctx, client, stage, modelName, contents, cfg)
+		stage = "pdf_verify_retry"
+		return resp, err
+	})
 	if err != nil {
 		return fmt.Errorf("fact-check Gemini call: %w", err)
-	}
-	if resp.UsageMetadata != nil {
-		log.Printf("METRIC: GeminiFactCheckUsage input=%d output=%d", resp.UsageMetadata.PromptTokenCount, resp.UsageMetadata.CandidatesTokenCount)
 	}
 	parsed, err := parse(raw)
 	if err != nil {
 		return err
 	}
 	if err := validateFindingPaths(payload, parsed.Findings); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errFactCheckReview, err)
 	}
 	if *parsed.Funding.Applies {
-		return finishFundingReview(ctx, pdfBytes, result, parsed)
+		// An extractive addition changes the checked payload. Keep the candidate
+		// unapproved until the verifier has covered the new facts as well.
+		candidate := *result
+		if err := finishFundingReview(ctx, pdfBytes, &candidate, parsed); err != nil {
+			return err
+		}
+		if s != nil && len(candidate.CriticalFacts) > len(result.CriticalFacts) {
+			if len(s.Corrected) > 0 {
+				return fmt.Errorf("%w: further funding correction required", errFactCheckReview)
+			}
+			if err := s.reserveRepair(ctx); err != nil {
+				return err
+			}
+			s.Added = candidate.CriticalFacts[len(result.CriticalFacts):]
+			s.Corrected, err = factCheckPayload(&candidate)
+			if err != nil {
+				return err
+			}
+			if err = s.save(ctx); err != nil {
+				return err
+			}
+			return errResume
+		}
+		*result = candidate
+		return nil
 	}
 	if err := completePDFReview(ctx, parsed, result.CriticalFacts, targets, func(ctx context.Context, prompt string, schema *genai.Schema) (string, error) {
 		cfg := shared.GeminiJSONConfig(modelName, genai.ThinkingLevelLow, schema, 4096)
-		call := shared.ObserveGemini("pdf_verify_targeted", modelName, cfg, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
-			return client.Models.GenerateContent(ctx, modelName, []*genai.Content{{Role: "user", Parts: []*genai.Part{
-				{InlineData: &genai.Blob{MIMEType: "application/pdf", Data: pdfBytes}},
-				{Text: prompt},
-			}}}, cfg)
-		})
-		response, err := call(ctx)
+		response, err := s.generate(ctx, client, "pdf_verify_targeted", modelName, []*genai.Content{{Role: "user", Parts: []*genai.Part{
+			{InlineData: &genai.Blob{MIMEType: "application/pdf", Data: pdfBytes}}, {Text: prompt},
+		}}}, cfg)
 		if err != nil {
 			return "", err
 		}
@@ -200,6 +237,17 @@ func verifyFactsWithGemini(ctx context.Context, apiKey string, pdfBytes []byte, 
 		}
 		return raw, nil
 	}); err != nil {
+		if s != nil && s.Repair == nil && len(s.Corrected) == 0 && errors.Is(err, errFactCheckRejected) && len(parsed.Findings) == 1 {
+			f := parsed.Findings[0]
+			pending, checkErr := pendingFinancialChecks(targets, parsed.Financial)
+			if checkErr == nil && len(pending) == 0 && repairField(result, f) != nil {
+				s.Repair = &f
+				if e := s.save(ctx); e != nil {
+					return e
+				}
+				return errResume
+			}
+		}
 		return err
 	}
 	result.SourceFacts.Facts = result.CriticalFacts
@@ -216,7 +264,7 @@ func callFactCheckWithResponseRetry(ctx context.Context, facts []shared.SourceFa
 	const maxResponseAttempts = 2
 	var lastErr error
 	for attempt := 1; attempt <= maxResponseAttempts; attempt++ {
-		resp, err := shared.CallGeminiWithRetry(ctx, call, 2)
+		resp, err := call(ctx)
 		if err != nil {
 			return nil, "", err
 		}

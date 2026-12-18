@@ -1581,3 +1581,12 @@ func TestApprovedRecoveryAfterAsyncAcceptance(t *testing.T) {
 		t.Fatal("completed work replayed")
 	}
 }
+
+func TestPrivateReviewCannotStartQCOrNewsletter(t *testing.T) {
+	for _, refresh := range []bool{false, true} {
+		h := ValidatorHandler{}
+		if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: "metadata#pdf#private", RefreshNewsletter: refresh}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

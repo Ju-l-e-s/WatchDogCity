@@ -148,7 +148,7 @@ func TestDeliberationID(t *testing.T) {
 type concurrentMockDDB struct {
 	mockDDB
 	mu               sync.Mutex
-	council          map[string]types.AttributeValue
+	council, private map[string]types.AttributeValue
 	pending          map[string]bool
 	delibs           map[string]map[string]types.AttributeValue
 	processed, total int
@@ -165,11 +165,25 @@ func (m *concurrentMockDDB) GetItem(_ context.Context, p *dynamodb.GetItemInput,
 	if id, ok := p.Key["id"].(*types.AttributeValueMemberS); ok {
 		return &dynamodb.GetItemOutput{Item: maps.Clone(m.delibs[id.Value])}, nil
 	}
+	if strings.HasPrefix(p.Key["council_id"].(*types.AttributeValueMemberS).Value, "metadata#pdf#") {
+		return &dynamodb.GetItemOutput{Item: maps.Clone(m.private)}, nil
+	}
 	return &dynamodb.GetItemOutput{Item: maps.Clone(m.council)}, nil
 }
 func (m *concurrentMockDDB) TransactWriteItems(_ context.Context, p *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if check := p.TransactItems[0].ConditionCheck; check != nil {
+		owner, _ := m.council[check.ExpressionAttributeNames["#hold"]].(*types.AttributeValueMemberS)
+		if owner == nil || owner.Value != check.ExpressionAttributeValues[":owner"].(*types.AttributeValueMemberS).Value {
+			return nil, &types.TransactionCanceledException{}
+		}
+		save := p.TransactItems[1].Update
+		v := save.ExpressionAttributeValues
+		m.private = maps.Clone(save.Key)
+		m.private["pdf_review"], m.private["pdf_expires_at"], m.private["sha256"] = v[":body"], v[":ttl"], v[":sum"]
+		return &dynamodb.TransactWriteItemsOutput{}, nil
+	}
 	u := p.TransactItems[0].Update
 	field := u.ExpressionAttributeNames["#hold"]
 	token := u.ExpressionAttributeValues[":owner"].(*types.AttributeValueMemberS).Value
@@ -224,11 +238,15 @@ func (m *concurrentMockDDB) UpdateItem(_ context.Context, p *dynamodb.UpdateItem
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	field := p.ExpressionAttributeNames["#hold"]
+	if p.Key["council_id"].(*types.AttributeValueMemberS).Value == "metadata#gemini_circuit" {
+		return &dynamodb.UpdateItemOutput{}, nil
+	}
 	if retry := p.ExpressionAttributeNames["#retry"]; retry != "" {
-		if m.council[retry] != nil {
+		if m.council[retry] != nil || m.council[field] == nil || m.council[field].(*types.AttributeValueMemberS).Value != p.ExpressionAttributeValues[":owner"].(*types.AttributeValueMemberS).Value {
 			return nil, &types.ConditionalCheckFailedException{}
 		}
 		m.council[retry] = p.ExpressionAttributeValues[":yes"]
+		return &dynamodb.UpdateItemOutput{}, nil
 	} else if aws.ToString(p.ConditionExpression) != "#hold = :owner" {
 		panic("unfenced release")
 	}
@@ -417,7 +435,7 @@ func TestTechnicalFailureAllowsRetry(t *testing.T) {
 	require.Equal(t, 1, m.processed)
 }
 
-func TestExpiredLeaseAndIsolatedBudgetRetry(t *testing.T) {
+func TestExpiredLeaseAndIsolatedBudgetHold(t *testing.T) {
 	m := newConcurrentMock(2)
 	h := WorkerHandler{ddb: m}
 	ctx := context.Background()
@@ -429,8 +447,6 @@ func TestExpiredLeaseAndIsolatedBudgetRetry(t *testing.T) {
 	mismatch := func(context.Context, SQSPayload) (*GeminiResult, []byte, error) {
 		return nil, []byte("PDF"), errUnmatchedBudget
 	}
-	require.ErrorIs(t, h.processPDF(ctx, a, mismatch), errUnmatchedBudget)
-	require.Nil(t, m.council["pdf_review_held"])
 	require.NoError(t, h.processPDF(ctx, a, mismatch))
 	require.NotNil(t, m.council["pdf_review_held"])
 	require.NoError(t, h.processPDF(ctx, a, nil))

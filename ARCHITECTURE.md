@@ -9,18 +9,19 @@ Ce document décrit l'architecture de la plateforme de veille citoyenne et de tr
 La plateforme repose sur un pipeline 100% serverless, asynchrone et guidé par les événements, géré par AWS CDK.
 
 ```text
-EventBridge (cron lun-ven 16h UTC)
+EventBridge (tous les jours à 16 h UTC)
     └─► Orchestrator Lambda (Go, ARM64)
+            ├─ Réconcilie les validations, publications et brouillons interrompus, même si la liste municipale est indisponible.
             ├─ Scrape le site de la mairie (délibérations + PDFs)
             ├─ Écrit/Met à jour le conseil dans DynamoDB (watchdog-councils)
-            └─ Envoie un message par PDF dans SQS (watchdog-pdf-queue)
+            └─ Envoie les PDF manquants éligibles dans SQS (watchdog-pdf-queue)
                     └─► Worker Lambda (Go, ARM64)
                             ├─ Réserve le PDF dans DynamoDB avant tout appel Gemini.
                             ├─ Télécharge le PDF depuis le site municipal
                             ├─ Extrait & analyse les données structurées via Gemini (gemini-3.5-flash-lite, configurable)
                             ├─ Vérifie candidat et PDF avec Gemini 3.8 Flash, configurable.
                             ├─ Écrit la fiche vérifiée et comptée, incrémente le compteur et libère sa réservation dans une transaction.
-                            └─ Un rejet critique ou une réservation non résolue bloque l’approbation de la séance.
+                            └─ Un rejet critique ou une réservation non résolue bloque l’approbation globale. Les autres fiches restent publiables après validation documentaire.
 
 DynamoDB Streams (sur la table watchdog-deliberations)
     └─► Aggregator Lambda (Go, ARM64)
@@ -28,15 +29,15 @@ DynamoDB Streams (sur la table watchdog-deliberations)
             ├─ Écrit la synthèse globale du conseil dans DynamoDB
             └─ Passe le conseil complet à PENDING et invoque le Validator.
 
-Validator Lambda (Go, ARM64) — Le "QC Gateway" & Générateur Deprivé
+Validator Lambda (Go, ARM64) — Validation documentaire et éditoriale
     ├─ 1. Charge le conseil et toutes ses délibérations (Query paginée via GSI).
-    ├─ 2. Calcule la Baseline statistique des conseils approuvés historiques (moyenne Néant, médiane budget).
+    ├─ 2. En validation globale, calcule les références statistiques sur les séances complètes approuvées.
     ├─ 3. Exécute les validations déterministes (D1-D11) et statistiques (S1-S9).
     ├─ Enregistre site_approval avec le manifeste et les empreintes des fiches approuvées, puis appelle le Publisher.
     │  Le mode quotidien site_only s’arrête ici, sans modifier qc_status ni appeler Gemini.
     ├─ 4a. Verdict = QUARANTINED (si anomalie HIGH) :
-    │       ├─ Écrit le rapport de violation (qc_report) et passe le statut à QUARANTINED.
-    │       ├─ Émet une métrique CloudWatch "QcQuarantined" (Alarme SNS activée).
+    │       ├─ Enregistre les anomalies dans qc_violations et passe qc_status à QUARANTINED.
+    │       ├─ Émet Watchdog/QcQuarantined sans dimension. Le journal conserve CouncilID.
     │       └─ Conserve les fiches et suspend la newsletter.
     └─ 4b. Contrôles de séance favorables :
             ├─ Sélectionne les champs ColdDeliberation, dont le résumé et les impacts rédigés par le Worker.
@@ -46,7 +47,7 @@ Validator Lambda (Go, ARM64) — Le "QC Gateway" & Générateur Deprivé
 
 Pour rééditer une newsletter d'un conseil déjà approuvé et encore non envoyé, l'événement manuel `{"council_id":"…","refresh_newsletter":true}` relance les contrôles QC et la génération Gemini depuis les délibérations stockées. Il remplace seulement `newsletter_params_json` si le conseil est toujours `APPROVED` et sans `newsletter_sent_at` ; il ne déclenche ni publication ni envoi. Le Notifier exige `fact_check_version` dans les paramètres validés, puis actualise le sujet, les paramètres et la liste du brouillon Brevo existant avant le nouvel essai. Un échec de cette actualisation bloque l'envoi.
 
-Le Worker demande une seconde lecture Gemini du PDF original et des champs extraits avant toute écriture DynamoDB. Le Validator vérifie les identifiants source de chaque rubrique de newsletter, les montants, les votes et l'introduction, puis fait relire le texte final par Gemini à partir des champs contrôlés. Une erreur de contenu peut déclencher au plus deux réécritures guidées par les constats ; chaque nouvelle version repasse tous les contrôles. Une réponse absente, invalide ou encore défavorable bloque la publication ou l'envoi concerné. Les anciens conseils n'ont pas automatiquement cette preuve de relecture PDF ; leur remise à niveau reste un chantier de backfill.
+Le Worker vérifie l’extraction contre le PDF avant d’enregistrer la fiche définitive. Les candidats et rapports temporaires restent privés. Le Validator vérifie les identifiants source de chaque rubrique de newsletter, les montants, les votes et l'introduction, puis fait relire le texte final par Gemini à partir des champs contrôlés. Une erreur de contenu peut déclencher au plus deux réécritures guidées par les constats ; chaque nouvelle version repasse tous les contrôles. Une réponse absente, invalide ou défavorable suspend la newsletter sans retirer les fiches validées. Les anciens conseils n'ont pas automatiquement cette preuve de relecture PDF ; leur remise à niveau reste un chantier de backfill.
 
 À chaque passage, l'Orchestrator compare les PDF des conseils déjà traités avec leur liste source enregistrée. Un changement confirmé de la liste retire l’approbation documentaire et nécessite une revalidation contrôlée. Un fichier révisé sous le même identifiant reste un cas à traiter. Les anciens conseils sans liste source restent à inventorier séparément.
 
@@ -77,24 +78,20 @@ BrevoCampaignWebhook Lambda (Go, ARM64) — créée si WEBHOOK_SECRET est config
 API Gateway (Endpoints publics d'interaction)
     ├─ POST /subscribe  ──► Subscribe Lambda (Go) ──► Enregistrement DynamoDB + Email confirmation Brevo
     ├─ GET  /confirm    ──► Confirmer Lambda (Go)  ──► Activation du contact dans la liste Brevo + redirection S3
-    └─ POST /contact    ──► Contact Lambda (Go)    ──► Validation du jeton Turnstile + Email admin via SES
+    └─ POST /contact    ──► Contact Lambda (Go)    ──► Courriel Brevo à ADMIN_EMAIL
 ```
 
 ---
 
-## 2. Choix FinOps (Scale-to-Zero & ARM64)
+## 2. Exploitation
 
-Pour maintenir un coût d'exploitation proche de **0€ (Free Tier First)** même sous de fortes charges :
-- **AWS Lambda Graviton (ARM64)** : Toutes les fonctions s'exécutent sur architecture ARM64 via le runtime personnalisé `PROVIDED_AL2023`, offrant un gain de coût d'environ 20% par rapport à x86.
-- **DynamoDB Pay-per-Request** : Aucun provisionnement de débit inutile (RCU/WCU). Le stockage et les requêtes s'adaptent dynamiquement à la demande et s'annulent en période d'inactivité.
-- **CDN Caching** : CloudFront et la mise en cache statique de Cloudflare capturent 99% du trafic de lecture, protégeant S3 des requêtes répétitives et minimisant les coûts de transfert de données (Egress).
-- **Protection par WAF** : Le filtrage Cloudflare en amont (Bot Fight Mode, Turnstile) évite l'exécution inutile de fonctions Lambda payantes par des robots ou du spam.
+Les fonctions Go utilisent ARM64 et les tables DynamoDB sont à la demande. Cloudflare et CloudFront servent le site statique. Les formulaires appellent directement API Gateway. La configuration AWS ne garantit aucun filtrage Turnstile ou WAF sur ces requêtes.
 
----
+Voir le [guide de récupération](docs/technical_handover.md) pour les alarmes, les sauvegardes et la reprise quotidienne.
 
 ## 3. Règles de Validation Déterministes de la QC Gateway (Validator)
 
-Le module de validation de la QC Gateway s'assure qu'aucun résumé incohérent ou altéré par une anomalie de LLM ne soit publié ou envoyé aux citoyens. Les règles de séance sont déterministes. La vérification factuelle du texte de la newsletter utilise Gemini et s’appuie sur les fiches contrôlées.
+Une anomalie grave liée à une fiche empêche son approbation documentaire. Les contrôles de séance conditionnent les synthèses globales et la newsletter. Le refus factuel de la newsletter conserve les fiches déjà approuvées pour le site.
 
 ### 3.1 Règles Déterministes (ValidateDeterministic - HIGH = Quarantaine)
 
@@ -128,27 +125,13 @@ Le module de validation de la QC Gateway s'assure qu'aucun résumé incohérent 
 
 ---
 
-## 4. Sécurité & Protection de la Neutralité Éditioriale
+## 4. Sécurité et neutralité éditoriale
 
 ### 4.1 Sécurité AWS & IAM
-- **Principe de moindre privilège** : Chaque fonction possède un rôle IAM unique et restreint au strict minimum (ex : la Lambda `Worker` n'a pas accès à SES ou S3 ; `Notifier` ne peut pas modifier la file SQS).
-- **Chiffrement & Restauration** : Les tables DynamoDB ont le Point-In-Time-Recovery (PITR) activé. Le bucket S3 est protégé contre la suppression accidentelle.
+Chaque fonction dispose d’un rôle IAM. GitHub Actions transmet les clés Gemini et Brevo au déploiement. Les fonctions concernées les lisent dans leurs variables d’environnement. Les exécutions automatiques utilisent leurs rôles AWS et restent indépendantes de la session SSO locale.
 
 ### 4.2 Champs transmis au modèle de rédaction
 Le Validator construit une liste `ColdDeliberation` avant de générer la newsletter :
 1. **PDF source exclu** : Le modèle de rédaction ne reçoit pas le PDF complet ni le détail textuel des désaccords.
 2. **Champs sélectionnés** : Il reçoit le titre, la catégorie, le budget, les votes et les indicateurs calculés, mais aussi `Summary` et `Impacts`, deux champs textuels produits par le Worker. Le prompt utilise ces textes pour rédiger le contexte et l'impact citoyen.
 3. **Limite de la garantie** : La sélection des champs et les règles déterministes de la QC Gateway réduisent certains risques, mais elles ne rendent pas les textes générés exempts d'inventions ou de biais. Les statistiques et calculs financiers restent calculés en Go.
-
-## 5. Reprises et blocages à traiter
-
-Ces propositions utilisent les Lambdas, le cron EventBridge, SQS et DynamoDB existants. Le nettoyage actuel conserve les transitions de production.
-
-| État | Défaillance et effet | Correction minimale proposée |
-|---|---|---|
-| **PDF revendiqué sans échéance** | Le Worker réserve un propriétaire dans `pdf_hold_…` et ajoute le PDF à `pdf_reviews_pending` avant Gemini. Un arrêt forcé avant la transaction finale ou le nettoyage laisse la réservation. Les doublons reçoivent « unfinished PDF review » puis peuvent finir en DLQ. L’Orchestrator et l’Aggregator ignorent le conseil bloqué. Un rejet factuel durable est un état différent. | Ajouter au verrou une échéance couvrant la durée maximale du Worker et sa marge de nettoyage. Reprendre par CAS sur propriétaire et échéance, uniquement si la pièce est toujours non comptée et qu’aucun blocage factuel durable n’existe. Garder le contrôle du propriétaire sur la finalisation et le retrait du verrou. Le cron réenfile uniquement les réservations expirées sans résultat établi, depuis le manifeste municipal contrôlé. Une reprise doit établir une nouvelle preuve complète avant stockage. Si la source a changé ou si un rejet est attesté, conserver la suspension. |
-| **`PENDING` ou `VALIDATING` orphelin** | L’Aggregator persiste `PENDING` avant l’invocation asynchrone. Un nouvel événement peut rappeler le Validator, mais Streams a un budget de reprise fini. Le Validator récupère un bail expiré à la prochaine invocation. Sans invocation, le bail expiré reste en base. Un ancien `VALIDATING` sans échéance ne satisfait pas la condition de reprise. | Dans le cycle de l’Orchestrator existant, relire les conseils concernés par clé et rappeler le Validator pour `PENDING` et `VALIDATING` expirés sans revue PDF bloquée. Pour un conseil complet sans statut après perte du dernier événement, réutiliser l’entrée de réconciliation de l’Aggregator autour de `runSynthesis` et de son écriture conditionnelle. Ajouter un propriétaire au bail Validator et le vérifier pour toute approbation, quarantaine ou libération. Traiter les lignes anciennes sans échéance par reprise conditionnelle après contrôle initial de leur ancienneté. |
-| **`qc_dispatch_pending` orphelin** | Le Validator efface le marqueur dès l’acceptation des invocations asynchrones. Une erreur après acceptation peut donc laisser une publication ou une préparation manquante sans marqueur. Si l’acceptation partielle échoue, une relance peut rejouer les deux tâches. | Conserver deux confirmations séparées, liées à la version approuvée. Le Publisher confirme après une écriture S3 contenant le conseil. Le Notifier confirme après préparation/réconciliation et accomplissement du mode test applicable. Le cron relance les seules tâches non confirmées, avec temporisation, verrous et clés de campagne existants. Conserver les protections sur les réponses Brevo ambiguës et le consentement distinct de production. |
-| **Newsletter défaillante avant publication** | `handleApproved` prépare la lettre avant d’écrire `APPROVED`. Une erreur technique remet en attente. Un verdict factuel défavorable de la lettre peut mettre en quarantaine toute la séance malgré des fiches recevables. | Faire écrire par le Validator l’approbation documentaire `APPROVED` sur preuve PDF et QC de séance, et maintenir un état lettre séparé. Le Publisher exige toujours `APPROVED` et les contrôles documentaires. Le brouillon exige en plus une lettre validée, liée à la même version de faits. Rejouer automatiquement les erreurs techniques bornées et laisser en revue une lettre factuellement rejetée, sans modifier l’approbation documentaire. |
-
-Valider un futur changement avec des scénarios successifs et concurrents autour des écritures conditionnelles. Couvrir l’arrêt avant et après l’écriture d’une preuve, la perte d’un événement Streams, les invocations acceptées puis échouées et une lettre rejetée sur une séance publiable. Les essais peuvent utiliser les clients simulés et les données de régression existants.

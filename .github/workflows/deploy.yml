@@ -91,6 +91,8 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: eu-west-3
+          OPS_EMAIL: ${{ secrets.OPS_EMAIL }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_PDF_EXTRACT_MODEL: ${{ vars.GEMINI_PDF_EXTRACT_MODEL }}
           GEMINI_PDF_VERIFY_MODEL: ${{ vars.GEMINI_PDF_VERIFY_MODEL }}

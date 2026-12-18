@@ -18,7 +18,7 @@ from aws_cdk import (
     aws_cloudwatch as cloudwatch,
     aws_cloudwatch_actions as cw_actions,
     aws_sns as sns,
-    aws_sns_subscriptions as sns_subs,
+    aws_budgets as budgets,
     aws_s3_deployment as s3_deploy,
     aws_certificatemanager as acm,
 )
@@ -256,7 +256,7 @@ class WatchdogStack(Stack):
         # ── Newsletter & Contact config ───────────────────────────────────
         site_url = os.environ.get("SITE_URL", "https://www.lobservatoiredebegles.fr")
         sender_email = os.environ.get("SENDER_EMAIL", "newsletter@lobservatoiredebegles.fr")
-        contact_sender = os.environ.get("CONTACT_SENDER", "contact@lobservatoiredebegles.fr")
+        contact_sender = os.environ.get("CONTACT_SENDER", f"contact@{domain_name}")
         admin_email = os.environ.get("ADMIN_EMAIL", "")
         ses_identity_arns = [
             f"arn:aws:ses:{self.region}:{self.account}:identity/lobservatoiredebegles.fr",
@@ -278,13 +278,51 @@ class WatchdogStack(Stack):
 
         # ── Notifier DLQ Alarm ────────────────────────────────────────────
         notifier_dlq_alarm_topic = sns.Topic(self, "NotifierDLQAlarmTopic")
-        ops_email = self.node.try_get_context("ops_email")
-        if ops_email:
-            notifier_dlq_alarm_topic.add_subscription(
-                sns_subs.EmailSubscription(ops_email)
-            )
-        else:
-            print("WARN: no ops_email context provided; DLQ alarm topic has no subscriber")
+        qc_alarm_topic = sns.Topic(self, "QcQuarantinedAlarmTopic")
+        ops_email = os.environ.get("OPS_EMAIL", "").strip()
+        if not ops_email or not admin_email.strip():
+            raise ValueError("OPS_EMAIL and ADMIN_EMAIL are required")
+
+        for topic in (notifier_dlq_alarm_topic, qc_alarm_topic):
+            sns.CfnSubscription(topic, "OpsEmail", topic_arn=topic.topic_arn,
+                                protocol="email", endpoint=ops_email)
+
+        # A successful Lambda invocation emits Errors=0. One success in
+        # any hour resets the window. Fill gaps so older samples cannot mask it.
+        hour = Duration.hours(1)
+        cloudwatch.Alarm(
+            self, "OrchestratorNoSuccess",
+            metric=cloudwatch.MathExpression(
+                expression="FILL(errors, 1)",
+                using_metrics={"errors": orchestrator.metric_errors(
+                    statistic="Minimum", period=hour)},
+                period=hour,
+            ),
+            threshold=1,
+            evaluation_periods=48,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+            treat_missing_data=cloudwatch.TreatMissingData.BREACHING,
+            alarm_description="No successful Orchestrator invocation in 48 hours.",
+        ).add_alarm_action(cw_actions.SnsAction(notifier_dlq_alarm_topic))
+
+        budget = budgets.CfnBudget
+        budget(self, "MonthlyCost",
+            budget=budget.BudgetDataProperty(
+                budget_type="COST", time_unit="MONTHLY",
+                budget_limit=budget.SpendProperty(amount=2, unit="USD"),
+            ),
+            notifications_with_subscribers=[
+                budget.NotificationWithSubscribersProperty(
+                    notification=budget.NotificationProperty(
+                        notification_type=kind, comparison_operator="GREATER_THAN",
+                        threshold=percent, threshold_type="PERCENTAGE",
+                    ),
+                    subscribers=[budget.SubscriberProperty(
+                        subscription_type="EMAIL", address=ops_email)],
+                )
+                for kind, percent in (("ACTUAL", 50), ("ACTUAL", 100), ("FORECASTED", 100))
+            ],
+        )
 
         cloudwatch.Alarm(
             self, "NotifierDLQAlarm",
@@ -404,9 +442,6 @@ class WatchdogStack(Stack):
             print("WARN: WEBHOOK_SECRET is unset; Brevo webhook is not deployed")
 
         # ── QcQuarantined alarm ───────────────────────────────────────────────
-        qc_alarm_topic = sns.Topic(self, "QcQuarantinedAlarmTopic")
-        if ops_email:
-            qc_alarm_topic.add_subscription(sns_subs.EmailSubscription(ops_email))
         cloudwatch.Alarm(
             self, "QcQuarantinedAlarm",
             metric=cloudwatch.Metric(

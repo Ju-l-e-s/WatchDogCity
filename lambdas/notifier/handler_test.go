@@ -866,3 +866,29 @@ func TestReconcileOnly_LeavesDraftUnsent(t *testing.T) {
 		t.Fatal("draft changed the send ledger")
 	}
 }
+
+func TestSiteApprovalCannotAuthorizeNewsletter(t *testing.T) {
+	ids := []string{"a.pdf", "b.pdf"}
+	sum := strings.Repeat("a", 64)
+	c := councilRec{Total: 2, Processed: 1, Manifest: ids, Site: &shared.SiteApproval{Status: "APPROVED", Manifest: ids, Files: map[string]string{"a.pdf": sum}, Seen: 1}}
+	c.QCStatus = "APPROVED"
+	if c.ready() {
+		t.Fatal("partial council")
+	}
+	c.Site.Files["b.pdf"] = sum
+	c.Processed = 2
+	c.Site.Seen = 2
+	c.Site.Complete = true
+	c.QCStatus = "QUARANTINED"
+	if c.ready() {
+		t.Fatal("failed newsletter")
+	}
+	c.QCStatus = "APPROVED"
+	if !c.ready() {
+		t.Fatal("complete approval")
+	}
+	c.Manifest = []string{"a.pdf", "c.pdf"}
+	if c.ready() {
+		t.Fatal("stale manifest")
+	}
+}

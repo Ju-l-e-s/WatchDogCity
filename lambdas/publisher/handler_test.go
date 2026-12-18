@@ -19,10 +19,10 @@ func strPtr(s string) *string { return &s }
 // A struct tag rename would silently break the frontend — this test catches it.
 func TestDataJSONFieldNames(t *testing.T) {
 	councils := []CouncilRecord{{
-		CouncilID: "conseil_municipal#2026-03-28",
-		Category:  "conseil_municipal",
-		Date:      "2026-03-28",
-		Title:     "Test",
+		QCStatus: "APPROVED", CouncilID: "conseil_municipal#2026-03-28",
+		Category: "conseil_municipal",
+		Date:     "2026-03-28",
+		Title:    "Test",
 	}}
 	pour, contre, abs := 32, 5, 2
 	delibs := map[string][]DeliberationRecord{
@@ -90,7 +90,7 @@ func TestBuildDataJSON(t *testing.T) {
 
 	councils := []CouncilRecord{
 		{
-			CouncilID: "conseil_municipal#2026-03-28",
+			QCStatus: "APPROVED", CouncilID: "conseil_municipal#2026-03-28",
 			Category:  "conseil_municipal",
 			Date:      "2026-03-28",
 			Title:     "Délibérations du 28 mars",
@@ -133,7 +133,7 @@ func TestBuildDataJSON(t *testing.T) {
 // The publisher must expose only the classified deliberation-level amounts.
 func TestBuildDataJSON_OmitsMisleadingCouncilAggregates(t *testing.T) {
 	councils := []CouncilRecord{{
-		CouncilID: "c1",
+		QCStatus: "APPROVED", CouncilID: "c1",
 		Analysis: CouncilAnalysis{
 			BudgetImpact: 9_999_999,
 			VoteClimat:   "consensus",
@@ -158,8 +158,8 @@ func TestBuildDataJSON_OmitsMisleadingCouncilAggregates(t *testing.T) {
 
 func TestBuildDataJSON_SkipsEmptyApprovedCouncil(t *testing.T) {
 	councils := []CouncilRecord{{
-		CouncilID: "c1",
-		Analysis:  CouncilAnalysis{BudgetImpact: 500_000},
+		QCStatus: "APPROVED", CouncilID: "c1",
+		Analysis: CouncilAnalysis{BudgetImpact: 500_000},
 	}}
 	data, err := buildDataJSON(context.Background(), nil, councils, map[string][]DeliberationRecord{})
 	require.NoError(t, err)
@@ -168,10 +168,10 @@ func TestBuildDataJSON_SkipsEmptyApprovedCouncil(t *testing.T) {
 
 func TestBuildDataJSON_CompletenessGatePreservesLegacy(t *testing.T) {
 	councils := []CouncilRecord{
-		{CouncilID: "new-complete", TotalPDFs: 2, Processed: 2, CompletenessVersion: 1},
-		{CouncilID: "new-missing", TotalPDFs: 2, Processed: 2, CompletenessVersion: 1},
-		{CouncilID: "new-overcounted", TotalPDFs: 1, Processed: 3, CompletenessVersion: 1},
-		{CouncilID: "legacy-incomplete", TotalPDFs: 3, Processed: 3},
+		{QCStatus: "APPROVED", CouncilID: "new-complete", TotalPDFs: 2, Processed: 2, CompletenessVersion: 1},
+		{QCStatus: "APPROVED", CouncilID: "new-missing", TotalPDFs: 2, Processed: 2, CompletenessVersion: 1},
+		{QCStatus: "APPROVED", CouncilID: "new-overcounted", TotalPDFs: 1, Processed: 3, CompletenessVersion: 1},
+		{QCStatus: "APPROVED", CouncilID: "legacy-incomplete", TotalPDFs: 3, Processed: 3},
 	}
 	delibs := map[string][]DeliberationRecord{
 		"new-complete":      {{ID: "a", FactCheckModel: "gemini-2.5-pro", FactCheckedAt: "2026-10-03T10:00:00Z"}, {ID: "b", FactCheckModel: "gemini-2.5-pro", FactCheckedAt: "2026-10-03T10:00:00Z"}},
@@ -184,13 +184,15 @@ func TestBuildDataJSON_CompletenessGatePreservesLegacy(t *testing.T) {
 	require.Len(t, data.Councils, 2)
 	assert.Equal(t, "new-complete", data.Councils[0].CouncilID)
 	assert.Equal(t, "legacy-incomplete", data.Councils[1].CouncilID)
+	require.True(t, data.Councils[1].Partial)
+	require.Equal(t, 3, data.Councils[1].Expected)
 }
 
 func TestBuildDataJSON_ManifestRejectsAnnexAndUncountedPDF(t *testing.T) {
 	councils := []CouncilRecord{
-		{CouncilID: "complete", TotalPDFs: 2, Processed: 2, CompletenessVersion: 2, ExpectedPDFIDs: []string{"D01.pdf", "D02.pdf"}},
-		{CouncilID: "annex", TotalPDFs: 2, Processed: 2, CompletenessVersion: 2, ExpectedPDFIDs: []string{"D01.pdf", "D02.pdf"}},
-		{CouncilID: "uncounted", TotalPDFs: 2, Processed: 2, CompletenessVersion: 2, ExpectedPDFIDs: []string{"D01.pdf", "D02.pdf"}},
+		{QCStatus: "APPROVED", CouncilID: "complete", TotalPDFs: 2, Processed: 2, CompletenessVersion: 2, ExpectedPDFIDs: []string{"D01.pdf", "D02.pdf"}},
+		{QCStatus: "APPROVED", CouncilID: "annex", TotalPDFs: 2, Processed: 2, CompletenessVersion: 2, ExpectedPDFIDs: []string{"D01.pdf", "D02.pdf"}},
+		{QCStatus: "APPROVED", CouncilID: "uncounted", TotalPDFs: 2, Processed: 2, CompletenessVersion: 2, ExpectedPDFIDs: []string{"D01.pdf", "D02.pdf"}},
 	}
 	verified := func(id string) DeliberationRecord {
 		return DeliberationRecord{ID: id, PDFURL: "https://example.test/" + id, Counted: true, FactCheckModel: "gemini-2.5-pro", FactCheckedAt: "2026-10-03T10:00:00Z"}
@@ -210,7 +212,7 @@ func TestBuildDataJSON_ManifestRejectsAnnexAndUncountedPDF(t *testing.T) {
 }
 
 func TestBuildDataJSON_PublishesOptionalBudgetNote(t *testing.T) {
-	data, err := buildDataJSON(context.Background(), nil, []CouncilRecord{{CouncilID: "legacy"}}, map[string][]DeliberationRecord{
+	data, err := buildDataJSON(context.Background(), nil, []CouncilRecord{{QCStatus: "APPROVED", CouncilID: "legacy"}}, map[string][]DeliberationRecord{
 		"legacy": {{ID: "D01.pdf", BudgetNote: "Redevance annuelle, montant minimum."}},
 	})
 	require.NoError(t, err)
@@ -219,7 +221,7 @@ func TestBuildDataJSON_PublishesOptionalBudgetNote(t *testing.T) {
 }
 
 func TestBuildDataJSONPublishesStructuredBudgetChanges(t *testing.T) {
-	data, err := buildDataJSON(context.Background(), nil, []CouncilRecord{{CouncilID: "legacy"}}, map[string][]DeliberationRecord{
+	data, err := buildDataJSON(context.Background(), nil, []CouncilRecord{{QCStatus: "APPROVED", CouncilID: "legacy"}}, map[string][]DeliberationRecord{
 		"legacy": {{ID: "D10-2026_128.pdf", BudgetChanges: []BudgetChangeItem{{Scope: "CP", Direction: "BAISSE", Label: "Prévert", Amount: 200_000}}}},
 	})
 	require.NoError(t, err)
@@ -233,7 +235,7 @@ func TestBuildDataJSONPublishesStructuredBudgetChanges(t *testing.T) {
 // even if the source record has HasVote=false (e.g. reprocessed without the flag).
 func TestBuildDataJSON_HasVoteFromVoteCounts(t *testing.T) {
 	pour := 32
-	councils := []CouncilRecord{{CouncilID: "c1"}}
+	councils := []CouncilRecord{{QCStatus: "APPROVED", CouncilID: "c1"}}
 	delibs := map[string][]DeliberationRecord{
 		"c1": {{
 			ID: "d1", CouncilID: "c1",
@@ -248,7 +250,7 @@ func TestBuildDataJSON_HasVoteFromVoteCounts(t *testing.T) {
 }
 
 func TestBuildDataJSON_HasVoteFalseWhenNoCounts(t *testing.T) {
-	councils := []CouncilRecord{{CouncilID: "c1"}}
+	councils := []CouncilRecord{{QCStatus: "APPROVED", CouncilID: "c1"}}
 	delibs := map[string][]DeliberationRecord{
 		"c1": {{ID: "d1", CouncilID: "c1", HasVote: false}},
 	}
@@ -269,7 +271,7 @@ func TestPublicEssentialFactsAreAdditive(t *testing.T) {
 	require.Empty(t, publicSourceFacts(nil))
 	require.Empty(t, publicSourceFacts(source))
 	source.ProofStatus = shared.ProofModelReviewed
-	councils := []CouncilRecord{{CouncilID: "council", Date: "2026-11-16", Category: "Conseil municipal"}}
+	councils := []CouncilRecord{{QCStatus: "APPROVED", CouncilID: "council", Date: "2026-11-16", Category: "Conseil municipal"}}
 	output, err := buildDataJSON(context.Background(), nil, councils, map[string][]DeliberationRecord{
 		"council": {{ID: "new", SourceFacts: source}},
 	})
@@ -298,7 +300,7 @@ func TestPublicationAckRequiresUploadedCouncil(t *testing.T) {
 	ack, err = publicationAck("A", data)
 	require.NoError(t, err)
 	require.Equal(t, "REMOVE qc_publish_pending", *ack.UpdateExpression)
-	require.Equal(t, "qc_status = :approved", *ack.ConditionExpression)
+	require.Equal(t, "qc_status = :approved AND attribute_not_exists(site_approval)", *ack.ConditionExpression)
 }
 
 func TestPublishSeparateAmountsOnlyAfterReview(t *testing.T) {
@@ -310,7 +312,7 @@ func TestPublishSeparateAmountsOnlyAfterReview(t *testing.T) {
 	}
 	require.False(t, source.MultipleAmounts())
 	source.ProofStatus = shared.ProofModelReviewed
-	output, err := buildDataJSON(context.Background(), nil, []CouncilRecord{{CouncilID: "C", Date: "2026-01-01", Category: "Conseil municipal"}}, map[string][]DeliberationRecord{"C": {{ID: "test.pdf", BudgetType: "AUCUN", SourceFacts: source}}})
+	output, err := buildDataJSON(context.Background(), nil, []CouncilRecord{{QCStatus: "APPROVED", CouncilID: "C", Date: "2026-01-01", Category: "Conseil municipal"}}, map[string][]DeliberationRecord{"C": {{ID: "test.pdf", BudgetType: "AUCUN", SourceFacts: source}}})
 	require.NoError(t, err)
 	got := output.Councils[0].Deliberations[0]
 	require.True(t, got.MultipleAmounts)
@@ -320,4 +322,72 @@ func TestPublishSeparateAmountsOnlyAfterReview(t *testing.T) {
 		require.Equal(t, f.Text(), got.EssentialFacts[i].Text)
 		require.Equal(t, i+1, got.EssentialFacts[i].Page)
 	}
+}
+
+func TestSitePublicationIsBoundToApprovedRows(t *testing.T) {
+	ids := []string{"a.pdf", "b.pdf"}
+	hash := strings.Repeat("b", 64)
+	site := &shared.SiteApproval{Status: "APPROVED", Manifest: ids, Files: map[string]string{"a.pdf": hash}, Seen: 1}
+	c := CouncilRecord{CouncilID: "C", Site: site, TotalPDFs: 2, Processed: 1, ExpectedPDFIDs: ids, Summary: "private summary", QCStatus: "QUARANTINED"}
+	d := DeliberationRecord{CouncilID: "C", ID: "a.pdf", PDFURL: "https://example.com/a.pdf", Counted: true, FactCheckModel: "verified", FactCheckedAt: "2026", fingerprint: hash,
+		SourceFacts: &shared.SourceFacts{Version: shared.SourceFactsVersion, ProofStatus: shared.ProofModelReviewed, PDFSHA256: hash, ReviewedPayloadSHA256: hash, Facts: []shared.SourceFact{{ID: "1"}}}}
+	other := d
+	other.ID = "b.pdf"
+	other.Title = "private candidate"
+	other.PDFURL = "https://example.com/b.pdf"
+	build := func() *DataJSON {
+		data, err := buildDataJSON(t.Context(), nil, []CouncilRecord{c, {CouncilID: "metadata#pdf#private"}}, map[string][]DeliberationRecord{"C": {d, other}, "metadata#pdf#private": {other}})
+		require.NoError(t, err)
+		return data
+	}
+	data := build()
+	require.Len(t, data.Councils, 1)
+	out := data.Councils[0]
+	require.True(t, out.Partial)
+	require.Equal(t, 1, out.Available)
+	require.Equal(t, 2, out.Expected)
+	body, err := json.Marshal(data)
+	require.NoError(t, err)
+	for _, value := range []string{"private", "site_approval", "b.pdf", "metadata#"} {
+		require.NotContains(t, string(body), value)
+	}
+	ack, err := publicationAck("C", data)
+	require.NoError(t, err)
+	require.Equal(t, "REMOVE site_publish_pending", *ack.UpdateExpression)
+	require.Contains(t, *ack.ConditionExpression, "site_approval = :site")
+	require.Contains(t, *ack.ConditionExpression, "expected_pdf_ids = :ids")
+	c.Site = nil
+	c.QCStatus = ""
+	require.Empty(t, build().Councils)
+	c.QCStatus = "APPROVED"
+	c.CompletenessVersion = 3
+	require.Empty(t, build().Councils)
+	c.Site = site
+	d.fingerprint = strings.Repeat("c", 64)
+	require.Empty(t, build().Councils)
+	d.fingerprint = hash
+	c.ExpectedPDFIDs = []string{"a.pdf", "new.pdf"}
+	require.Empty(t, build().Councils)
+	c.ExpectedPDFIDs = ids
+	site.Status = "STALE"
+	removed := build()
+	require.Empty(t, removed.Councils)
+	ack, err = publicationAck("C", removed)
+	require.NoError(t, err)
+	require.Equal(t, "site_approval = :site", *ack.ConditionExpression)
+	_, err = publicationAck("absent", removed)
+	require.Error(t, err)
+	site.Status = "PENDING"
+	require.Empty(t, build().Councils)
+	site.Status = "APPROVED"
+	site.Files["b.pdf"] = hash
+	site.Seen = 2
+	site.Complete = true
+	c.Processed = 2
+	require.False(t, build().Councils[0].Partial)
+	other.fingerprint = ""
+	stale := build()
+	require.True(t, stale.Councils[0].Partial)
+	_, err = publicationAck("C", stale)
+	require.Error(t, err)
 }

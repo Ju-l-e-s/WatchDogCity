@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -661,24 +664,20 @@ func TestFetchNextMeeting_DDBError(t *testing.T) {
 // ── fetchGlobalStats tests ───────────────────────────────────────────────────
 
 func TestFetchGlobalStats_Success(t *testing.T) {
-	callCount := 0
-	ddb := &mockDDB{
-		scanFn: func(ctx context.Context, in *dynamodb.ScanInput, opts ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
-			callCount++
-			// First call: councils count, second: deliberations count
-			if callCount == 1 {
-				return &dynamodb.ScanOutput{Count: 42, ScannedCount: 42, LastEvaluatedKey: nil}, nil
-			}
-			return &dynamodb.ScanOutput{Count: 150, ScannedCount: 150, LastEvaluatedKey: nil}, nil
-		},
-	}
-	h := makeHandler(ddb, nil, nil)
-	councils, delibs := h.fetchGlobalStats(context.Background())
-	if councils != 42 {
-		t.Errorf("expected 42 councils, got %d", councils)
-	}
-	if delibs != 150 {
-		t.Errorf("expected 150 delibs, got %d", delibs)
+	ddb := &mockDDB{scanFn: func(ctx context.Context, in *dynamodb.ScanInput, opts ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
+		if *in.TableName != "councils" || !strings.Contains(*in.FilterExpression, "processed_pdfs = total_pdfs") || !strings.Contains(*in.FilterExpression, "qc_status = :ok") {
+			t.Fatal("unfiltered statistics")
+		}
+		return &dynamodb.ScanOutput{Items: []map[string]ddbtypes.AttributeValue{
+			{"total_pdfs": &ddbtypes.AttributeValueMemberN{Value: "42"}}, {"total_pdfs": &ddbtypes.AttributeValueMemberN{Value: "8"}},
+			{"council_id": &ddbtypes.AttributeValueMemberS{Value: "legacy"}, "total_pdfs": &ddbtypes.AttributeValueMemberN{Value: "2"}},
+			{"qc_completeness_version": &ddbtypes.AttributeValueMemberN{Value: "3"}, "total_pdfs": &ddbtypes.AttributeValueMemberN{Value: "2"}}}}, nil
+	}, queryFn: func(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+		return &dynamodb.QueryOutput{Items: []map[string]ddbtypes.AttributeValue{{}}}, nil
+	}}
+	n, m := makeHandler(ddb, nil, nil).fetchGlobalStats(t.Context())
+	if n != 2 || m != 50 {
+		t.Fatalf("stats %d/%d", n, m)
 	}
 }
 
@@ -1101,10 +1100,20 @@ func TestHandleApproved_GeminiError(t *testing.T) {
 			return &dynamodb.ScanOutput{Count: 0, LastEvaluatedKey: nil}, nil
 		},
 	}
-	h := makeHandler(ddb, &mockLambda{}, &mockSQS{})
+	client := &mockLambda{}
+	h := makeHandler(ddb, client, &mockSQS{})
+	c.ExpectedPDFIDs = []string{"a.pdf"}
+	c.TotalPdfs, c.ProcessedPdfs = 1, 1
+	a := &shared.SiteApproval{Status: "APPROVED", Manifest: c.ExpectedPDFIDs, Files: map[string]string{"a.pdf": strings.Repeat("a", 64)}, Seen: 1, Complete: true}
+	if err := h.approveSite(t.Context(), &c, a); err != nil {
+		t.Fatal(err)
+	}
 	h.geminiDeps = shared.GeminiDeps{APIKey: "", Model: "gemini-2.0-flash"}
 
 	err := h.handleApproved(context.Background(), &c, delibs, verdict)
+	if len(client.invokeCalls) != 1 || *client.invokeCalls[0].FunctionName != "publisher-fn" || len(ddb.updateItemCalls) != 1 || !strings.Contains(*ddb.updateItemCalls[0].UpdateExpression, "site_publish_pending") {
+		t.Fatal("newsletter failure affected the site dispatch")
+	}
 	if err == nil {
 		t.Fatal("expected error from Gemini call, got nil")
 	}
@@ -1588,5 +1597,155 @@ func TestPrivateReviewCannotStartQCOrNewsletter(t *testing.T) {
 		if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: "metadata#pdf#private", RefreshNewsletter: refresh}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Synthetic stored row with the same flattened vote and nested proof as the Worker.
+func reviewedRow(t *testing.T, id string) map[string]ddbtypes.AttributeValue {
+	t.Helper()
+	d := okDelibRec(id)
+	d.CouncilID = "council-1"
+	d.PDFURL = "https://example.com/" + id
+	d.SourceFacts = &shared.SourceFacts{Version: shared.SourceFactsVersion, ProofStatus: shared.ProofModelReviewed, PDFSHA256: strings.Repeat("a", 64), Facts: []shared.SourceFact{{ID: "f", Kind: "DECISION", Label: "Projet approuvé"}}}
+	var r shared.PDFResult
+	if err := attributevalue.UnmarshalMap(marshalDelib(d), &r); err != nil {
+		t.Fatal(err)
+	}
+	r.CriticalFacts = d.SourceFacts.Facts
+	r.Vote.HasVote, r.Vote.Pour, r.Vote.Contre, r.Vote.Abstention = d.HasVote, d.VotePour, d.VoteContre, d.VoteAbst
+	payload, err := r.FactCheckPayload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SourceFacts.ReviewedPayloadSHA256 = fmt.Sprintf("%x", sha256.Sum256(payload))
+	return marshalDelib(d)
+}
+
+func TestSiteProgressAndIsolation(t *testing.T) {
+	c := okCouncilRec()
+	c.QcStatus = ""
+	c.ExpectedPDFIDs = []string{"a.pdf", "b.pdf", "c.pdf"}
+	rows := []map[string]ddbtypes.AttributeValue{reviewedRow(t, "a.pdf"), reviewedRow(t, "b.pdf")}
+	db := &mockDDB{
+		getItemFn: func(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+			item, err := attributevalue.MarshalMap(c)
+			if c.ProcessedPdfs < 3 {
+				item["pdf_review_held"] = &ddbtypes.AttributeValueMemberBOOL{Value: true}
+			}
+			return &dynamodb.GetItemOutput{Item: item}, err
+		},
+		queryFn: func(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+			return &dynamodb.QueryOutput{Items: rows}, nil
+		},
+	}
+	calls := &mockLambda{}
+	h := makeHandler(db, calls, nil)
+	check := func(expected int, complete bool) {
+		t.Helper()
+		c.ProcessedPdfs = len(rows)
+		if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID, SiteOnly: true}); err != nil {
+			t.Fatal(err)
+		}
+		last := db.updateItemCalls[len(db.updateItemCalls)-1]
+		var a shared.SiteApproval
+		if e := attributevalue.Unmarshal(last.ExpressionAttributeValues[":site"], &a); e != nil {
+			t.Fatal(e)
+		}
+		if !a.Matches(c.ExpectedPDFIDs, c.TotalPdfs) || len(a.Files) != expected || a.Complete != complete || strings.Contains(*last.UpdateExpression, "qc_status") {
+			t.Fatalf("invalid approval %+v", a)
+		}
+		c.Site = &a
+	}
+	check(2, false)
+	// Simulate post-acceptance failure. Retry only the upload of this approval.
+	c.SitePending = true
+	check(2, false)
+	if len(db.updateItemCalls) != 1 || len(calls.invokeCalls) != 2 {
+		t.Fatal("unexpected repeat approval")
+	}
+	c.SitePending = false
+	bad := reviewedRow(t, "c.pdf")
+	bad["summary"] = &ddbtypes.AttributeValueMemberS{Value: "modifié après vérification"}
+	rows = append(rows, bad)
+	check(2, false)
+	if _, ok := c.Site.Files["c.pdf"]; ok {
+		t.Fatal("unreviewed mutation approved")
+	}
+	rows[2] = reviewedRow(t, "c.pdf")
+	check(3, true)
+	for _, call := range calls.invokeCalls {
+		if *call.FunctionName != "publisher-fn" {
+			t.Fatal("editorial invocation from site path")
+		}
+	}
+	c.ExpectedPDFIDs[2] = "changed.pdf"
+	if h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID, SiteOnly: true}) == nil {
+		t.Fatal("manifest switched")
+	}
+}
+
+// Both newsletter stages return synthetic responses without network access.
+type contradictoryNewsletter struct{}
+
+func (contradictoryNewsletter) RoundTrip(req *http.Request) (*http.Response, error) {
+	text := `{"adopted":[{"source_id":"a.pdf","tag":"Budget","title":"Projet","context":"La ville approuve le projet. Le vote compte deux voix contre.","budget":"1000"}],"tensions":[],"briefs":[]}`
+	if strings.Contains(req.URL.Path, shared.GeminiFlashModel) {
+		text = `{"supported":false,"issues":[{"kind":"CONTRADICTION","location":"adopted[0].context","claim":"Deux voix contre","reason":"Le vote est unanime."}]}`
+	}
+	body := fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, text)
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestNewsletterFactCheckQuarantinePreservesCompleteSite(t *testing.T) {
+	c := okCouncilRec()
+	c.TotalPdfs, c.ProcessedPdfs = 1, 1
+	c.ExpectedPDFIDs = []string{"a.pdf"}
+	row := reviewedRow(t, "a.pdf")
+	db := &mockDDB{
+		getItemFn: func(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+			return &dynamodb.GetItemOutput{Item: marshalCouncil(c)}, nil
+		},
+		queryFn: func(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+			return &dynamodb.QueryOutput{Items: []map[string]ddbtypes.AttributeValue{row}}, nil
+		},
+		scanFn: func(context.Context, *dynamodb.ScanInput, ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
+			return &dynamodb.ScanOutput{}, nil
+		},
+	}
+	calls := &mockLambda{}
+	h := makeHandler(db, calls, nil)
+	h.geminiDeps = shared.GeminiDeps{APIKey: "offline-fixture", Model: shared.PDFExtractionModel, FactCheckModel: shared.GeminiFlashModel, HTTPClient: &http.Client{Transport: contradictoryNewsletter{}}}
+	if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(db.updateItemCalls) != 3 {
+		t.Fatalf("expected claim, site approval and quarantine, got %d writes", len(db.updateItemCalls))
+	}
+	site, q := db.updateItemCalls[1], db.updateItemCalls[2]
+	var a shared.SiteApproval
+	if err := attributevalue.Unmarshal(site.ExpressionAttributeValues[":site"], &a); err != nil {
+		t.Fatal(err)
+	}
+	if !a.Complete || !a.Matches(c.ExpectedPDFIDs, c.TotalPdfs) || a.Files["a.pdf"] != shared.SiteFingerprint(row) || !strings.Contains(*site.UpdateExpression, "site_publish_pending") {
+		t.Fatal("complete documentary approval missing")
+	}
+	c.QcStatus = q.ExpressionAttributeValues[":q"].(*ddbtypes.AttributeValueMemberS).Value
+	if c.QcStatus != "QUARANTINED" || !strings.Contains(*q.UpdateExpression, "qc_status = :q") ||
+		!strings.Contains(q.ExpressionAttributeValues[":v"].(*ddbtypes.AttributeValueMemberS).Value, "N1_NEWSLETTER_CONTRADICTION") ||
+		strings.Contains(*q.UpdateExpression, "site_") || strings.Contains(*q.UpdateExpression, "newsletter_") {
+		t.Fatal("newsletter contradiction must quarantine only the editorial path")
+	}
+	if len(calls.invokeCalls) != 1 || *calls.invokeCalls[0].FunctionName != "publisher-fn" {
+		t.Fatal("only the Publisher may be invoked")
+	}
+
+	// If the first upload was interrupted, recovery after quarantine still
+	// uses the exact approval and must never dispatch the rejected newsletter.
+	c.Site, c.SitePending = &a, true
+	if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID, SiteOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(db.updateItemCalls) != 3 || len(calls.invokeCalls) != 2 || *calls.invokeCalls[1].FunctionName != "publisher-fn" {
+		t.Fatal("quarantine prevented independent site recovery")
 	}
 }

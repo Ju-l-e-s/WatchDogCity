@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +29,7 @@ var errAlreadyClaimed = errors.New("council already claimed for validation")
 // ── Input event ───────────────────────────────────────────────────────────────
 
 type ValidatorEvent struct {
+	SiteOnly          bool   `json:"site_only,omitempty"`
 	CouncilID         string `json:"council_id"`
 	RefreshNewsletter bool   `json:"refresh_newsletter,omitempty"`
 }
@@ -60,21 +63,23 @@ type ValidatorHandler struct {
 // ── DynamoDB record types ─────────────────────────────────────────────────────
 
 type councilRec struct {
-	CouncilID            string   `dynamodbav:"council_id"`
-	Title                string   `dynamodbav:"title"`
-	Category             string   `dynamodbav:"category"`
-	Date                 string   `dynamodbav:"date"`
-	TotalPdfs            int      `dynamodbav:"total_pdfs"`
-	ProcessedPdfs        int      `dynamodbav:"processed_pdfs"`
-	QcStatus             string   `dynamodbav:"qc_status"`
-	QcAttempts           int      `dynamodbav:"qc_attempts"`
-	ExpectedPDFIDs       []string `dynamodbav:"expected_pdf_ids"`
-	PublishPending       bool     `dynamodbav:"qc_publish_pending"`
-	DraftPending         bool     `dynamodbav:"qc_draft_pending"`
-	CampaignID           int      `dynamodbav:"newsletter_campaign_id"`
-	DispatchPending      bool     `dynamodbav:"qc_dispatch_pending"`
-	NewsletterParamsJSON string   `dynamodbav:"newsletter_params_json"`
-	CompletenessVersion  int      `dynamodbav:"qc_completeness_version"`
+	Site                 *shared.SiteApproval `dynamodbav:"site_approval"`
+	SitePending          bool                 `dynamodbav:"site_publish_pending"`
+	CouncilID            string               `dynamodbav:"council_id"`
+	Title                string               `dynamodbav:"title"`
+	Category             string               `dynamodbav:"category"`
+	Date                 string               `dynamodbav:"date"`
+	TotalPdfs            int                  `dynamodbav:"total_pdfs"`
+	ProcessedPdfs        int                  `dynamodbav:"processed_pdfs"`
+	QcStatus             string               `dynamodbav:"qc_status"`
+	QcAttempts           int                  `dynamodbav:"qc_attempts"`
+	ExpectedPDFIDs       []string             `dynamodbav:"expected_pdf_ids"`
+	PublishPending       bool                 `dynamodbav:"qc_publish_pending"`
+	DraftPending         bool                 `dynamodbav:"qc_draft_pending"`
+	CampaignID           int                  `dynamodbav:"newsletter_campaign_id"`
+	DispatchPending      bool                 `dynamodbav:"qc_dispatch_pending"`
+	NewsletterParamsJSON string               `dynamodbav:"newsletter_params_json"`
+	CompletenessVersion  int                  `dynamodbav:"qc_completeness_version"`
 }
 
 type analysisDataRec struct {
@@ -90,6 +95,8 @@ type budgetBreakdownRec struct {
 }
 
 type deliberationRec struct {
+	CouncilID       string `dynamodbav:"council_id"`
+	fingerprint     string
 	ID              string                `dynamodbav:"id"`
 	Counted         bool                  `dynamodbav:"counted"`
 	FactCheckModel  string                `dynamodbav:"fact_check_model"`
@@ -121,74 +128,93 @@ func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEve
 	if strings.HasPrefix(councilID, "metadata#") {
 		return nil
 	}
+	if event.SiteOnly && event.RefreshNewsletter {
+		return fmt.Errorf("incompatible validation modes")
+	}
 	if event.RefreshNewsletter {
 		return h.refreshApprovedNewsletter(ctx, councilID)
 	}
 
-	// Atomic claim: PENDING → VALIDATING. Fails closed if council is in any
-	// other state (already validated, already validating, or terminal).
-	if err := h.claimValidating(ctx, councilID); err != nil {
-		if errors.Is(err, errAlreadyClaimed) {
-			var conflict *types.ConditionalCheckFailedException
-			if errors.As(err, &conflict) && conflict.Item["pdf_review_held"] == nil && conflict.Item["pdf_reviews_pending"] == nil {
-				var approved councilRec
-				if err := attributevalue.UnmarshalMap(conflict.Item, &approved); err != nil {
-					return err
-				}
-				if approved.QcStatus == "APPROVED" && !approved.DispatchPending {
-					if approved.PublishPending {
-						if err := h.invokePublisher(ctx, councilID); err != nil {
+	if !event.SiteOnly {
+		// Atomic claim: PENDING → VALIDATING. Fails closed if council is in any
+		// other state (already validated, already validating, or terminal).
+		if err := h.claimValidating(ctx, councilID); err != nil {
+			if errors.Is(err, errAlreadyClaimed) {
+				var conflict *types.ConditionalCheckFailedException
+				if errors.As(err, &conflict) && conflict.Item["pdf_review_held"] == nil && conflict.Item["pdf_reviews_pending"] == nil {
+					var approved councilRec
+					if err := attributevalue.UnmarshalMap(conflict.Item, &approved); err != nil {
+						return err
+					}
+					if approved.QcStatus == "APPROVED" && !approved.DispatchPending {
+						if approved.PublishPending {
+							if err := h.invokePublisher(ctx, councilID); err != nil {
+								return err
+							}
+						}
+						// Brevo may have accepted the original preview. Recover only the draft.
+						if approved.DraftPending && approved.CampaignID == 0 && (approved.Category == "" || approved.Category == "Conseil municipal") {
+							payload, _ := json.Marshal(map[string]any{"council_id": councilID, "draft_only": true})
+							_, err := h.lambdaClient.Invoke(ctx, &awslambda.InvokeInput{FunctionName: aws.String(h.notifierFnName), InvocationType: lambdatypes.InvocationTypeEvent, Payload: payload})
 							return err
 						}
+						return nil
 					}
-					// Brevo may have accepted the original preview. Recover only the draft.
-					if approved.DraftPending && approved.CampaignID == 0 && (approved.Category == "" || approved.Category == "Conseil municipal") {
-						payload, _ := json.Marshal(map[string]any{"council_id": councilID, "draft_only": true})
-						_, err := h.lambdaClient.Invoke(ctx, &awslambda.InvokeInput{FunctionName: aws.String(h.notifierFnName), InvocationType: lambdatypes.InvocationTypeEvent, Payload: payload})
-						return err
+					if approved.QcStatus == "APPROVED" && approved.DispatchPending {
+						var params shared.NewsletterParams
+						if err := json.Unmarshal([]byte(approved.NewsletterParamsJSON), &params); err != nil {
+							return err
+						}
+						return h.dispatchApproved(ctx, &approved, &params)
 					}
-					return nil
 				}
-				if approved.QcStatus == "APPROVED" && approved.DispatchPending {
-					var params shared.NewsletterParams
-					if err := json.Unmarshal([]byte(approved.NewsletterParamsJSON), &params); err != nil {
-						return err
-					}
-					return h.dispatchApproved(ctx, &approved, &params)
-				}
+				log.Printf("council %s already claimed for validation — skipping", councilID)
+				return nil
 			}
-			log.Printf("council %s already claimed for validation — skipping", councilID)
-			return nil
+			return fmt.Errorf("claim validating for %s: %w", councilID, err)
 		}
-		return fmt.Errorf("claim validating for %s: %w", councilID, err)
-	}
 
-	defer func() {
-		if resultErr != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			defer cancel()
-			if err := h.releaseValidating(cleanup, councilID); err != nil {
-				resultErr = errors.Join(resultErr, err)
+		defer func() {
+			if resultErr != nil {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				defer cancel()
+				if err := h.releaseValidating(cleanup, councilID); err != nil {
+					resultErr = errors.Join(resultErr, err)
+				}
 			}
-		}
-	}()
+		}()
+	}
 	council, err := h.fetchCouncil(ctx, councilID)
 	if err != nil {
 		return fmt.Errorf("fetch council %s: %w", councilID, err)
 	}
 
+	if council.Site != nil {
+		if council.Site.Status == "STALE" || !slices.Equal(council.Site.Manifest, council.ExpectedPDFIDs) {
+			return fmt.Errorf("site manifest needs revalidation")
+		}
+		if event.SiteOnly && council.QcStatus == "APPROVED" {
+			if council.SitePending {
+				return h.invokePublisher(ctx, councilID)
+			}
+			return nil
+		}
+	}
+	if event.SiteOnly && (council.ExpectedPDFIDs == nil || (council.QcStatus == "APPROVED" && council.Site == nil)) {
+		return nil
+	}
 	delibs, err := h.fetchDeliberations(ctx, councilID)
 	if err != nil {
 		return fmt.Errorf("fetch deliberations for %s: %w", councilID, err)
 	}
 
-	// Compute baseline from previously APPROVED councils; best-effort.
-	baseline, err := h.computeBaseline(ctx)
-	if err != nil {
-		log.Printf("warn: compute baseline failed, running without z-score: %v", err)
-		baseline = shared.Baseline{}
+	var baseline shared.Baseline
+	if !event.SiteOnly {
+		baseline, err = h.computeBaseline(ctx)
+		if err != nil {
+			log.Printf("warn: baseline unavailable: %v", err)
+		}
 	}
-
 	councilView := shared.CouncilView{
 		CouncilID:        councilID,
 		TotalPdfs:        int64(council.TotalPdfs),
@@ -205,6 +231,21 @@ func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEve
 	)
 	verdict := shared.Decide(violations)
 
+	if council.ExpectedPDFIDs != nil && (council.Category == "" || council.Category == "Conseil municipal") {
+		approval, e := siteApproval(council, delibs, verdict)
+		if e != nil {
+			return e
+		}
+		if e = h.approveSite(ctx, council, approval); e != nil {
+			return e
+		}
+		if !approval.Complete && verdict.Status == "APPROVED" {
+			verdict = shared.Decide([]shared.Violation{{Rule: "S9_MISSING_FACT_CHECK", Severity: shared.SeverityHigh, Detail: "Document approval incomplete"}})
+		}
+	}
+	if event.SiteOnly {
+		return nil
+	}
 	if verdict.Status == "QUARANTINED" {
 		return h.handleQuarantine(ctx, councilID, verdict)
 	}
@@ -240,8 +281,15 @@ func (h *ValidatorHandler) refreshApprovedNewsletter(ctx context.Context, counci
 	}
 	violations := append(shared.ValidateDeterministic(view, views),
 		shared.ValidateStatistical(view, views, baseline, h.cfg)...)
-	if shared.Decide(violations).Status != "APPROVED" {
+	verdict := shared.Decide(violations)
+	if verdict.Status != "APPROVED" {
 		return fmt.Errorf("newsletter refresh blocked by QC for %s", councilID)
+	}
+	if council.Site != nil || council.CompletenessVersion >= 3 {
+		a, e := siteApproval(council, delibs, verdict)
+		if e != nil || !a.Complete || !reflect.DeepEqual(a, council.Site) {
+			return fmt.Errorf("stale site approval")
+		}
 	}
 	params, err := h.generateNewsletterParams(ctx, council, views)
 	if err != nil {
@@ -251,7 +299,7 @@ func (h *ValidatorHandler) refreshApprovedNewsletter(ctx context.Context, counci
 	if err != nil {
 		return fmt.Errorf("marshal newsletter params for %s: %w", councilID, err)
 	}
-	_, err = h.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+	update := &dynamodb.UpdateItemInput{
 		TableName: aws.String(h.councilsTable),
 		Key: map[string]types.AttributeValue{
 			"council_id": &types.AttributeValueMemberS{Value: councilID},
@@ -262,7 +310,11 @@ func (h *ValidatorHandler) refreshApprovedNewsletter(ctx context.Context, counci
 			":params":   &types.AttributeValueMemberS{Value: string(paramsJSON)},
 			":approved": &types.AttributeValueMemberS{Value: "APPROVED"},
 		},
-	})
+	}
+	if err := guardApprovedDocuments(update, council); err != nil {
+		return err
+	}
+	_, err = h.ddb.UpdateItem(ctx, update)
 	if err != nil {
 		return fmt.Errorf("store refreshed newsletter for %s: %w", councilID, err)
 	}
@@ -386,6 +438,9 @@ func (h *ValidatorHandler) handleApproved(
 	if council.ExpectedPDFIDs != nil {
 		completenessVersion = 2
 	}
+	if council.Site != nil {
+		completenessVersion = 3
+	}
 	ts := time.Now().UTC().Format(time.RFC3339)
 
 	// Pre-compute Néant rate and budget total for future baseline queries.
@@ -402,7 +457,7 @@ func (h *ValidatorHandler) handleApproved(
 		neantRate = float64(neantCount) / float64(len(delibs))
 	}
 
-	_, err = h.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+	update := &dynamodb.UpdateItemInput{
 		TableName: aws.String(h.councilsTable),
 		Key: map[string]types.AttributeValue{
 			"council_id": &types.AttributeValueMemberS{Value: council.CouncilID},
@@ -410,11 +465,12 @@ func (h *ValidatorHandler) handleApproved(
 		UpdateExpression: aws.String(
 			"SET qc_status = :a, qc_validated_at = :ts, newsletter_params_json = :p" +
 				", qc_completeness_version = :cv" +
-				", qc_neant_rate = :nr, qc_budget_total = :bt, qc_dispatch_pending = :yes, qc_publish_pending = :yes, qc_draft_pending = :draft REMOVE qc_validation_until",
+				", qc_neant_rate = :nr, qc_budget_total = :bt, qc_dispatch_pending = :yes, qc_publish_pending = :publish, qc_draft_pending = :draft REMOVE qc_validation_until",
 		),
 		ConditionExpression:                 aws.String("qc_status = :validating AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)"),
 		ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld,
 		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":publish":    &types.AttributeValueMemberBOOL{Value: council.Site == nil},
 			":yes":        &types.AttributeValueMemberBOOL{Value: true},
 			":draft":      &types.AttributeValueMemberBOOL{Value: (council.Category == "" || council.Category == "Conseil municipal") && h.notifierFnName != "" && h.notifierFnName != "disabled" && h.notifierFnName != "placeholder"},
 			":a":          &types.AttributeValueMemberS{Value: "APPROVED"},
@@ -425,7 +481,11 @@ func (h *ValidatorHandler) handleApproved(
 			":bt":         &types.AttributeValueMemberN{Value: strconv.FormatInt(budgetTotal, 10)},
 			":validating": &types.AttributeValueMemberS{Value: "VALIDATING"},
 		},
-	})
+	}
+	if err := guardApprovedDocuments(update, council); err != nil {
+		return err
+	}
+	_, err = h.ddb.UpdateItem(ctx, update)
 	if err != nil {
 		var ccfe *ddbtypes.ConditionalCheckFailedException
 		if !errors.As(err, &ccfe) {
@@ -437,8 +497,10 @@ func (h *ValidatorHandler) handleApproved(
 }
 
 func (h *ValidatorHandler) dispatchApproved(ctx context.Context, council *councilRec, params *shared.NewsletterParams) error {
-	if err := h.invokePublisher(ctx, council.CouncilID); err != nil {
-		return err
+	if council.Site == nil {
+		if err := h.invokePublisher(ctx, council.CouncilID); err != nil {
+			return err
+		}
 	}
 	if council.CampaignID == 0 && (council.Category == "" || council.Category == "Conseil municipal") {
 		if err := h.invokeNotifier(ctx, council.CouncilID, params); err != nil {
@@ -559,8 +621,25 @@ func (h *ValidatorHandler) fetchDeliberations(ctx context.Context, councilID str
 		return nil, err
 	}
 	var recs []deliberationRec
-	if err := attributevalue.UnmarshalListOfMaps(items, &recs); err != nil {
-		return nil, err
+	for _, item := range items {
+		var d deliberationRec
+		if e := attributevalue.UnmarshalMap(item, &d); e != nil {
+			// Keep the identity so a corrupt row cannot authorize a newsletter or
+			// prevent unrelated documents from being checked.
+			identity := map[string]types.AttributeValue{}
+			for _, key := range []string{"id", "council_id", "pdf_url", "counted"} {
+				if item[key] != nil {
+					identity[key] = item[key]
+				}
+			}
+			d = deliberationRec{}
+			if err := attributevalue.UnmarshalMap(identity, &d); err != nil {
+				return nil, e
+			}
+		} else {
+			d.fingerprint = reviewedFingerprint(item, d)
+		}
+		recs = append(recs, d)
 	}
 	return recs, nil
 }
@@ -584,22 +663,58 @@ func (h *ValidatorHandler) fetchNextMeeting(ctx context.Context) string {
 	return meta.DateText
 }
 
-func (h *ValidatorHandler) fetchGlobalStats(ctx context.Context) (councils int, delibs int) {
-	if n, err := shared.PaginateScanCount(ctx, h.ddb, &dynamodb.ScanInput{
-		TableName:        aws.String(h.councilsTable),
-		FilterExpression: aws.String("NOT begins_with(council_id, :meta)"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":meta": &types.AttributeValueMemberS{Value: "metadata#"},
-		},
-		Select: types.SelectCount,
-	}); err == nil {
-		councils = int(n)
+// Use the same population for the newsletter totals and the QC baseline.
+// Historical counters alone are insufficient, so count actual rows for archives.
+func (h *ValidatorHandler) completeHistory(ctx context.Context) ([]map[string]types.AttributeValue, error) {
+	items, err := shared.PaginateScan(ctx, h.ddb, &dynamodb.ScanInput{
+		TableName: aws.String(h.councilsTable), ConsistentRead: aws.Bool(true),
+		FilterExpression:          aws.String("NOT begins_with(council_id, :meta) AND qc_status = :ok AND processed_pdfs = total_pdfs AND total_pdfs > :zero"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":ok": &types.AttributeValueMemberS{Value: "APPROVED"}, ":meta": &types.AttributeValueMemberS{Value: "metadata#"}, ":zero": &types.AttributeValueMemberN{Value: "0"}},
+		ProjectionExpression:      aws.String("council_id, total_pdfs, expected_pdf_ids, site_approval, qc_completeness_version, qc_neant_rate, qc_budget_total"),
+	})
+	if err != nil {
+		return nil, err
 	}
-	if n, err := shared.PaginateScanCount(ctx, h.ddb, &dynamodb.ScanInput{
-		TableName: aws.String(h.deliberationsTable),
-		Select:    types.SelectCount,
-	}); err == nil {
-		delibs = int(n)
+	var complete []map[string]types.AttributeValue
+	for _, item := range items {
+		var c councilRec
+		if err := attributevalue.UnmarshalMap(item, &c); err != nil {
+			continue
+		}
+		if c.Site != nil || c.CompletenessVersion >= 3 {
+			if !c.Site.Matches(c.ExpectedPDFIDs, c.TotalPdfs) || !c.Site.Complete {
+				continue
+			}
+		} else if c.CompletenessVersion == 0 && c.CouncilID != "" {
+			rows, e := shared.PaginateQuery(ctx, h.ddb, &dynamodb.QueryInput{
+				TableName: aws.String(h.deliberationsTable), IndexName: aws.String("council_id-index"),
+				KeyConditionExpression: aws.String("council_id = :cid"), ExpressionAttributeValues: map[string]types.AttributeValue{":cid": item["council_id"]},
+				ProjectionExpression: aws.String("council_id"),
+			})
+			if e != nil {
+				return nil, e
+			}
+			if len(rows) != c.TotalPdfs {
+				continue
+			}
+		}
+		complete = append(complete, item)
+	}
+	return complete, nil
+}
+
+func (h *ValidatorHandler) fetchGlobalStats(ctx context.Context) (councils int, delibs int) {
+	items, err := h.completeHistory(ctx)
+	if err != nil {
+		return 0, 0
+	}
+	for _, item := range items {
+		if n, ok := item["total_pdfs"].(*types.AttributeValueMemberN); ok {
+			if v, e := strconv.Atoi(n.Value); e == nil && v > 0 {
+				councils++
+				delibs += v
+			}
+		}
 	}
 	return councils, delibs
 }
@@ -608,14 +723,7 @@ func (h *ValidatorHandler) fetchGlobalStats(ctx context.Context) (councils int, 
 // budget total and passes them to shared.ComputeBaseline. Best-effort: errors
 // are logged by the caller and cause the z-score (S3) to be skipped, not panicked.
 func (h *ValidatorHandler) computeBaseline(ctx context.Context) (shared.Baseline, error) {
-	items, err := shared.PaginateScan(ctx, h.ddb, &dynamodb.ScanInput{
-		TableName:        aws.String(h.councilsTable),
-		FilterExpression: aws.String("qc_status = :approved AND attribute_exists(qc_neant_rate)"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":approved": &types.AttributeValueMemberS{Value: "APPROVED"},
-		},
-		ProjectionExpression: aws.String("qc_neant_rate, qc_budget_total"),
-	})
+	items, err := h.completeHistory(ctx)
 	if err != nil {
 		return shared.Baseline{}, err
 	}
@@ -719,4 +827,21 @@ func toColdDelibs(delibs []shared.DeliberationView) []shared.ColdDeliberation {
 		}
 	}
 	return cold
+}
+
+// Both initial and refreshed newsletters must still describe the approved set.
+func guardApprovedDocuments(update *dynamodb.UpdateItemInput, council *councilRec) error {
+	if council.Site != nil {
+		*update.ConditionExpression += " AND site_approval = :site AND expected_pdf_ids = :ids AND processed_pdfs = total_pdfs AND total_pdfs = :n"
+		v, e := attributevalue.MarshalMap(map[string]any{":site": council.Site, ":ids": council.ExpectedPDFIDs, ":n": council.TotalPdfs})
+		if e != nil {
+			return e
+		}
+		for k, x := range v {
+			update.ExpressionAttributeValues[k] = x
+		}
+	} else {
+		*update.ConditionExpression += " AND attribute_not_exists(site_approval)"
+	}
+	return nil
 }

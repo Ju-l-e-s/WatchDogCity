@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -70,41 +71,51 @@ func handler(ctx context.Context, event events.DynamoDBEvent) error {
 			return fmt.Errorf("counted record missing council_id")
 		}
 		councilID := id.String()
-		councilResp, err := ddb.GetItem(ctx, &dynamodb.GetItemInput{
-			TableName: aws.String(os.Getenv("COUNCILS_TABLE")), ConsistentRead: aws.Bool(true),
-			Key: map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: councilID}},
-		})
-		if err != nil {
+		if err := reconcile(ctx, councilID); err != nil {
 			return err
-		}
-		if councilResp.Item == nil {
-			return fmt.Errorf("missing council %s", councilID)
-		}
-		var c struct {
-			Processed int    `dynamodbav:"processed_pdfs"`
-			Total     int    `dynamodbav:"total_pdfs"`
-			Status    string `dynamodbav:"qc_status"`
-		}
-		if err := attributevalue.UnmarshalMap(councilResp.Item, &c); err != nil {
-			return err
-		}
-		if councilResp.Item["pdf_review_held"] != nil || councilResp.Item["pdf_reviews_pending"] != nil {
-			continue
-		}
-		if c.Status == "PENDING" {
-			if err := invokeValidator(ctx, lambdaClient, councilID); err != nil {
-				return err
-			}
-			continue
-		}
-		if c.Status == "" && c.Total > 0 && c.Processed == c.Total {
-			if err := runSynthesis(ctx, ddb, lambdaClient, councilID, c.Total); err != nil {
-				log.Printf("Synthesis failed for %s: %v", councilID, err)
-				return err
-			}
 		}
 	}
+	return nil
+}
 
+// The stream and the daily fallback use the same consistent read and guarded synthesis.
+func reconcile(ctx context.Context, councilID string) error {
+	if councilID == "" || strings.HasPrefix(councilID, "metadata#") {
+		return nil
+	}
+	councilResp, err := ddb.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName: aws.String(os.Getenv("COUNCILS_TABLE")), ConsistentRead: aws.Bool(true),
+		Key: map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: councilID}},
+	})
+	if err != nil {
+		return err
+	}
+	if councilResp.Item == nil {
+		return fmt.Errorf("missing council %s", councilID)
+	}
+	var c struct {
+		Processed int    `dynamodbav:"processed_pdfs"`
+		Total     int    `dynamodbav:"total_pdfs"`
+		Status    string `dynamodbav:"qc_status"`
+	}
+	if err := attributevalue.UnmarshalMap(councilResp.Item, &c); err != nil {
+		return err
+	}
+	if councilResp.Item["pdf_review_held"] != nil || councilResp.Item["pdf_reviews_pending"] != nil {
+		return nil
+	}
+	if c.Status == "PENDING" {
+		if err := invokeValidator(ctx, lambdaClient, councilID); err != nil {
+			return err
+		}
+		return nil
+	}
+	if c.Status == "" && c.Total > 0 && c.Processed == c.Total {
+		if err := runSynthesis(ctx, ddb, lambdaClient, councilID, c.Total); err != nil {
+			log.Printf("Synthesis failed for %s: %v", councilID, err)
+			return err
+		}
+	}
 	return nil
 }
 
@@ -329,5 +340,13 @@ func buildDeterministicSummary(stats councilStats) string {
 }
 
 func main() {
-	lambda.Start(handler)
+	lambda.Start(func(ctx context.Context, e struct {
+		events.DynamoDBEvent
+		CouncilID string `json:"council_id"`
+	}) error {
+		if e.CouncilID != "" {
+			return reconcile(ctx, e.CouncilID)
+		}
+		return handler(ctx, e.DynamoDBEvent)
+	})
 }

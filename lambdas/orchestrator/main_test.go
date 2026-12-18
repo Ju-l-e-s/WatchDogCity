@@ -72,18 +72,24 @@ func TestProcessedCouncilCorrectsReliableSessionDate(t *testing.T) {
 }
 
 func TestProcessedCouncilDetectsMunicipalityPDFDrift(t *testing.T) {
+	var site types.AttributeValue
 	db := &mockDDB{getItemFn: func(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
 		if in.Key["council_id"].(*types.AttributeValueMemberS).Value == "metadata#next_council" {
 			return &dynamodb.GetItemOutput{}, nil
 		}
-		return &dynamodb.GetItemOutput{Item: map[string]types.AttributeValue{
+		item := map[string]types.AttributeValue{
 			"processed_pdfs": &types.AttributeValueMemberN{Value: "2"},
 			"total_pdfs":     &types.AttributeValueMemberN{Value: "2"},
 			"expected_pdf_ids": &types.AttributeValueMemberL{Value: []types.AttributeValue{
 				&types.AttributeValueMemberS{Value: "D01.pdf"},
 				&types.AttributeValueMemberS{Value: "D02.pdf"},
 			}},
-		}}, nil
+		}
+		item["qc_status"] = &types.AttributeValueMemberS{Value: "APPROVED"}
+		if site != nil {
+			item["site_approval"] = site
+		}
+		return &dynamodb.GetItemOutput{Item: item}, nil
 	}}
 	url := "https://example.test/c1"
 	o := &orchestrator{
@@ -98,6 +104,11 @@ func TestProcessedCouncilDetectsMunicipalityPDFDrift(t *testing.T) {
 	err := o.handle(context.Background(), OrchestratorEvent{})
 	require.ErrorContains(t, err, "1 council(s) failed")
 	assert.Empty(t, db.updates, "source drift must not silently update an approved council")
+	site = &types.AttributeValueMemberM{Value: map[string]types.AttributeValue{"status": &types.AttributeValueMemberS{Value: "APPROVED"}}}
+	require.Error(t, o.handle(t.Context(), OrchestratorEvent{}))
+	require.Len(t, db.updates, 1)
+	require.Contains(t, *db.updates[0].UpdateExpression, "site_publish_pending")
+	require.Equal(t, "STALE", db.updates[0].ExpressionAttributeValues[":stale"].(*types.AttributeValueMemberM).Value["status"].(*types.AttributeValueMemberS).Value)
 }
 
 func (m *mockDDB) PutItem(ctx context.Context, in *dynamodb.PutItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
@@ -296,11 +307,25 @@ func (m *recoveryLambda) Invoke(_ context.Context, in *awslambda.InvokeInput, _ 
 }
 
 func TestRecoveryIndependentOfListing(t *testing.T) {
-	db := &mockDDB{scanItems: []map[string]types.AttributeValue{{"council_id": &types.AttributeValueMemberS{Value: "C"}}, {"council_id": &types.AttributeValueMemberS{Value: "metadata#pdf#private"}}}}
+	row := func(id string, n string) map[string]types.AttributeValue {
+		return map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: id}, "processed_pdfs": &types.AttributeValueMemberN{Value: n}, "total_pdfs": &types.AttributeValueMemberN{Value: "2"}}
+	}
+	incomplete := row("partial", "1")
+	incomplete["pdf_review_held"] = &types.AttributeValueMemberBOOL{Value: true}
+	pending := row("C", "2")
+	pending["qc_status"] = &types.AttributeValueMemberS{Value: "PENDING"}
+	interrupted := row("retry", "2")
+	interrupted["qc_status"] = &types.AttributeValueMemberS{Value: "QUARANTINED"}
+	interrupted["site_publish_pending"] = &types.AttributeValueMemberBOOL{Value: true}
+	db := &mockDDB{scanItems: []map[string]types.AttributeValue{pending, row("metadata#pdf#private", "2"), incomplete, row("lost", "2"), interrupted}}
 	client := &recoveryLambda{}
-	o := orchestrator{ddb: db, lambda: client, validatorFnName: "validator", scraper: &mockScraper{}}
+	o := orchestrator{ddb: db, lambda: client, validatorFnName: "validator", aggregatorFnName: "aggregator", scraper: &mockScraper{}}
 	require.NoError(t, o.handle(context.Background(), OrchestratorEvent{}))
-	require.Len(t, client.calls, 1)
+	require.Len(t, client.calls, 4)
+	require.JSONEq(t, `{"council_id":"partial","site_only":true}`, string(client.calls[1].Payload))
+	require.Equal(t, "aggregator", *client.calls[2].FunctionName)
+	require.JSONEq(t, `{"council_id":"lost"}`, string(client.calls[2].Payload))
+	require.JSONEq(t, `{"council_id":"retry","site_only":true}`, string(client.calls[3].Payload))
 	require.Equal(t, "validator", *client.calls[0].FunctionName)
 	require.JSONEq(t, `{"council_id":"C"}`, string(client.calls[0].Payload))
 }

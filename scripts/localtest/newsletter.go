@@ -20,6 +20,9 @@ type DataJSON struct {
 }
 
 type CouncilOutput struct {
+	Partial  bool `json:"partial"`
+	Expected int  `json:"expected_pdfs"`
+
 	CouncilID     string               `json:"id"`
 	Category      string               `json:"category"`
 	Date          string               `json:"date"`
@@ -107,22 +110,21 @@ func runNewsletter(args []string) error {
 		return fmt.Errorf("unmarshal json data : %w", err)
 	}
 
-	if len(data.Councils) == 0 {
-		return fmt.Errorf("le fichier de données ne contient aucun conseil municipal")
-	}
-
-	// 3. Find a council with substantial deliberations, or just the first one
 	var targetCouncil *CouncilOutput
+	totalCouncils, totalDelibs := 0, 0
 	for i := range data.Councils {
 		c := &data.Councils[i]
-		// Let's prefer a council with some deliberations
-		if len(c.Deliberations) > 0 {
+		if c.Partial || len(c.Deliberations) == 0 || (c.Expected > 0 && len(c.Deliberations) != c.Expected) {
+			continue
+		}
+		totalCouncils++
+		totalDelibs += len(c.Deliberations)
+		if targetCouncil == nil {
 			targetCouncil = c
-			break
 		}
 	}
 	if targetCouncil == nil {
-		targetCouncil = &data.Councils[0]
+		return fmt.Errorf("aucun conseil complet disponible")
 	}
 
 	fmt.Printf("🏛️  Conseil sélectionné : %q (%s) avec %d délibérations\n", targetCouncil.Title, targetCouncil.Date, len(targetCouncil.Deliberations))
@@ -172,13 +174,6 @@ func runNewsletter(args []string) error {
 			Decision:      decisionVal,
 			Impacts:       impactsVal,
 		})
-	}
-
-	// 5. Gather global statistics from fixtures
-	totalCouncils := len(data.Councils)
-	totalDelibs := 0
-	for _, c := range data.Councils {
-		totalDelibs += len(c.Deliberations)
 	}
 
 	nextMeeting := data.NextCouncilDate

@@ -16,13 +16,18 @@ import (
 // Synthetic PDF and model responses. Exercise the real SDK, expiry, SQS
 // redelivery and the conditional commit without any external calls.
 func TestPrivateReviewResume(t *testing.T) {
-	for _, mode := range []string{"max", "twice", "repair", "rejected", "invalid report", "expired", "changed PDF"} {
+	for _, mode := range []string{"max", "capped", "missing", "twice", "repair", "rejected", "invalid report", "expired", "changed PDF"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://fixture.invalid")
 			t.Setenv("GEMINI_API_KEY", "fixture")
 			db := newConcurrentMock(1)
 			msg := SQSPayload{CouncilID: "C", PDFURL: "https://fixture.invalid/source.pdf"}
 			field := reviewHoldField(msg)
+			want := "2"
+			if mode == "capped" || mode == "missing" || mode == "twice" || mode == "expired" || mode == "changed PDF" {
+				db.council[field+"_tries"] = &types.AttributeValueMemberN{Value: "4"}
+				want = "5"
+			}
 			run := func() error { h := WorkerHandler{ddb: db}; return h.processPDF(t.Context(), msg, h.reviewPDF) }
 			original := sectionCandidate(1)
 			original.BudgetImpact, original.BudgetType, original.BudgetBreakdown, original.BudgetNote = 0, "AUCUN", nil, ""
@@ -89,6 +94,9 @@ func TestPrivateReviewResume(t *testing.T) {
 			require.True(t, strings.HasPrefix(db.private["council_id"].(*types.AttributeValueMemberS).Value, "metadata#pdf#"))
 			require.Nil(t, db.private["qc_status"])
 			require.Nil(t, db.council["pdf_expires_at"])
+			if mode == "missing" {
+				db.private = nil
+			}
 			if mode == "expired" {
 				db.private["pdf_expires_at"] = &types.AttributeValueMemberN{Value: "1"}
 			}
@@ -96,9 +104,9 @@ func TestPrivateReviewResume(t *testing.T) {
 				pdf += "changed"
 			}
 			require.NoError(t, run())
-			require.Equal(t, "2", db.council[field+"_tries"].(*types.AttributeValueMemberN).Value)
+			require.Equal(t, want, db.council[field+"_tries"].(*types.AttributeValueMemberN).Value)
 			switch mode {
-			case "expired", "changed PDF":
+			case "missing", "expired", "changed PDF":
 				require.Equal(t, []int{8192, 4096}, limits)
 			case "repair", "rejected":
 				require.Equal(t, []int{8192, 4096, 1024, 4096}, limits)
@@ -106,7 +114,11 @@ func TestPrivateReviewResume(t *testing.T) {
 			default:
 				require.Equal(t, []int{8192, 4096, 8192}, limits)
 			}
-			if mode == "repair" || mode == "max" {
+			if want == "5" {
+				require.NotNil(t, db.council[field+"_continued"])
+				require.Nil(t, db.council[field+"_resume"])
+			}
+			if mode == "repair" || mode == "max" || mode == "capped" {
 				require.Equal(t, 1, db.processed)
 				d := db.delibs["source.pdf"]
 				require.Nil(t, d["pdf_review"])
@@ -118,7 +130,7 @@ func TestPrivateReviewResume(t *testing.T) {
 				require.NotNil(t, db.council["pdf_review_held"])
 			}
 			require.NoError(t, run())
-			require.Equal(t, "2", db.council[field+"_tries"].(*types.AttributeValueMemberN).Value)
+			require.Equal(t, want, db.council[field+"_tries"].(*types.AttributeValueMemberN).Value)
 		})
 	}
 }

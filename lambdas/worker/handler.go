@@ -35,11 +35,12 @@ type WorkerHandler struct {
 }
 
 type SQSPayload struct {
-	owner     string // internal lease, never supplied by SQS
-	CouncilID string `json:"council_id"`
-	PDFTitle  string `json:"pdf_title"`
-	PDFURL    string `json:"pdf_url"`
-	TotalPDFs int    `json:"total_pdfs"`
+	continuation string // private checkpoint digest, never supplied by SQS
+	owner        string // internal lease, never supplied by SQS
+	CouncilID    string `json:"council_id"`
+	PDFTitle     string `json:"pdf_title"`
+	PDFURL       string `json:"pdf_url"`
+	TotalPDFs    int    `json:"total_pdfs"`
 }
 
 func (h *WorkerHandler) HandleRequest(ctx context.Context, event events.SQSEvent) (events.SQSEventResponse, error) {
@@ -101,6 +102,9 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 		checkCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		err = s.verify(checkCtx, key, pdf, result)
 		cancel()
+		if errors.Is(err, errResume) && msg.continuation != "" {
+			return nil, pdf, fmt.Errorf("%w: further review required after continuation", errFactCheckReview)
+		}
 		if errors.Is(err, errResume) {
 			return nil, pdf, err
 		}
@@ -147,14 +151,19 @@ func (h *WorkerHandler) processPDF(ctx context.Context, msg SQSPayload, review p
 			// The request may have committed despite a lost response. No review has started.
 			return errors.Join(err, h.finishAttempt(ctx, msg, owner, nil, nil))
 		}
-		done, readErr := h.alreadyProcessedOrHeld(ctx, msg)
+		done, readErr := h.alreadyProcessedOrHeld(ctx, &msg)
 		if readErr != nil {
 			return readErr
 		}
 		if done {
 			return nil
 		}
-		return fmt.Errorf("claim PDF review: %w", err)
+		if msg.continuation == "" {
+			return fmt.Errorf("claim PDF review: %w", err)
+		}
+		if err := h.claimReview(ctx, msg, owner); err != nil {
+			return fmt.Errorf("claim PDF continuation: %w", err)
+		}
 	}
 	msg.owner = owner
 	result, pdf, err := review(ctx, msg)
@@ -179,18 +188,25 @@ func reviewHoldField(msg SQSPayload) string {
 	return "pdf_hold_" + digest([]byte(deliberationID(msg.PDFURL)))
 }
 
-func (h *WorkerHandler) alreadyProcessedOrHeld(ctx context.Context, msg SQSPayload) (bool, error) {
-	field := reviewHoldField(msg)
+func (h *WorkerHandler) alreadyProcessedOrHeld(ctx context.Context, msg *SQSPayload) (bool, error) {
+	field := reviewHoldField(*msg)
 	out, err := h.ddb.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(os.Getenv("COUNCILS_TABLE")),
 		Key:            map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: msg.CouncilID}},
-		ConsistentRead: aws.Bool(true), ProjectionExpression: aws.String("#hold, qc_status"), ExpressionAttributeNames: map[string]string{"#hold": field}})
+		ConsistentRead: aws.Bool(true), ProjectionExpression: aws.String("#hold, qc_status, #resume, #tries"), ExpressionAttributeNames: map[string]string{"#hold": field, "#resume": field + "_resume", "#tries": field + "_tries"}})
 	if err != nil {
 		return false, err
 	}
-	if _, pending := out.Item[field].(*types.AttributeValueMemberS); pending {
-		return false, fmt.Errorf("unfinished PDF review for %s", msg.PDFURL)
+	if tries, ok := out.Item[field+"_tries"].(*types.AttributeValueMemberN); ok && tries.Value == "5" {
+		if marker, ok := out.Item[field+"_resume"].(*types.AttributeValueMemberS); ok {
+			msg.continuation = marker.Value
+		}
 	}
-	if out.Item[field] != nil {
+	if _, pending := out.Item[field].(*types.AttributeValueMemberS); pending {
+		// The conditional claim below still requires an expired lease.
+		if msg.continuation == "" {
+			return false, fmt.Errorf("unfinished PDF review for %s", msg.PDFURL)
+		}
+	} else if out.Item[field] != nil {
 		return true, nil
 	}
 	if status, ok := out.Item["qc_status"].(*types.AttributeValueMemberS); ok && (status.Value == "APPROVED" || status.Value == "QUARANTINED") {
@@ -237,8 +253,17 @@ func (h *WorkerHandler) claimReview(ctx context.Context, msg SQSPayload, owner s
 	u.ExpressionAttributeValues[":one"] = &types.AttributeValueMemberN{Value: "1"}
 	u.ExpressionAttributeValues[":max"] = &types.AttributeValueMemberN{Value: "5"}
 	u.ExpressionAttributeValues[":str"] = &types.AttributeValueMemberS{Value: "S"}
-	u.UpdateExpression = aws.String("SET #hold = :owner, #until = :end ADD pdf_reviews_pending :ids, #tries :one")
-	u.ConditionExpression = aws.String("processed_pdfs < total_pdfs AND attribute_not_exists(qc_status) AND (attribute_not_exists(#hold) OR (attribute_type(#hold, :str) AND #until < :now)) AND (attribute_not_exists(#tries) OR #tries < :max)")
+	u.ExpressionAttributeNames["#resume"] = reviewHoldField(msg) + "_resume"
+	guard := "processed_pdfs < total_pdfs AND attribute_not_exists(qc_status) AND (attribute_not_exists(#hold) OR (attribute_type(#hold, :str) AND #until < :now)) AND "
+	u.UpdateExpression = aws.String("SET #hold = :owner, #until = :end REMOVE #resume ADD pdf_reviews_pending :ids, #tries :one")
+	u.ConditionExpression = aws.String(guard + "(attribute_not_exists(#tries) OR #tries < :max)")
+	if msg.continuation != "" {
+		delete(u.ExpressionAttributeValues, ":one")
+		u.ExpressionAttributeNames["#used"] = reviewHoldField(msg) + "_continued"
+		u.ExpressionAttributeValues[":digest"] = &types.AttributeValueMemberS{Value: msg.continuation}
+		u.ConditionExpression = aws.String(guard + "#tries = :max AND #resume = :digest AND attribute_not_exists(#used)")
+		u.UpdateExpression = aws.String("SET #hold = :owner, #until = :end, #used = :digest REMOVE #resume ADD pdf_reviews_pending :ids")
+	}
 	_, err := h.ddb.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 		{Update: u},
 		{ConditionCheck: &types.ConditionCheck{

@@ -91,6 +91,9 @@ func validateNewsletterSourceLinks(params *NewsletterParams, cold []ColdDelibera
 		check(fmt.Sprintf("briefs[%d]", i), item.SourceID, "briefs", "", item.Tag)
 	}
 	for _, d := range cold {
+		if d.multipleAmounts() && seen[d.ID] == "" {
+			issues = append(issues, NewsletterFactIssue{Kind: "OMISSION", Location: "source", Claim: d.ID, Reason: "Délibération à montants distincts absente de la newsletter."})
+		}
 		if d.Contre != nil && *d.Contre > 0 && seen[d.ID] == "" {
 			issues = append(issues, NewsletterFactIssue{Kind: "OMISSION", Location: "tensions", Claim: d.ID, Reason: "Vote avec voix contre omis."})
 		}

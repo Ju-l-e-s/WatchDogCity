@@ -26,7 +26,7 @@ func fundingCandidate(t *testing.T, name string) (*GeminiResult, []byte) {
 	document := readPublicPDFFixture(t, sourceID, "")
 	raw, err := os.ReadFile(fundingFixtures + name + ".json")
 	require.NoError(t, err)
-	r, err := validatePDFExtraction(factCheckResponse(string(raw)), document)
+	r, err := validatePDFExtraction(t.Context(), factCheckResponse(string(raw)), document)
 	require.NoError(t, err)
 	return r, document
 }

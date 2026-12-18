@@ -319,4 +319,8 @@ func TestOnlyMissingOrExpiredDocumentsCanResume(t *testing.T) {
 	require.True(t, canQueuePDF(item, "A.pdf", now))
 	item[field+"_tries"] = &types.AttributeValueMemberN{Value: "5"}
 	require.False(t, canQueuePDF(item, "A.pdf", now))
+	item[field+"_resume"] = &types.AttributeValueMemberS{Value: "checkpoint"}
+	require.True(t, canQueuePDF(item, "A.pdf", now))
+	item[field+"_continued"] = item[field+"_resume"]
+	require.False(t, canQueuePDF(item, "A.pdf", now))
 }

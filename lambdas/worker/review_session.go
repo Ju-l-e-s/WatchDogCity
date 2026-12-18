@@ -49,6 +49,9 @@ func (h *WorkerHandler) loadSession(ctx context.Context, msg SQSPayload, pdf []b
 	s.PDFSHA256 = pdfHash
 	s.expires = now + 30*24*60*60
 	if len(out.Item) == 0 {
+		if msg.continuation != "" {
+			return nil, fmt.Errorf("%w: missing continuation", errFactCheckReview)
+		}
 		return s, nil
 	}
 	ttl, ok := out.Item["pdf_expires_at"].(*types.AttributeValueMemberN)
@@ -63,7 +66,18 @@ func (h *WorkerHandler) loadSession(ctx context.Context, msg SQSPayload, pdf []b
 	if !ok || sum == nil || digest(b.Value) != sum.Value || json.Unmarshal(b.Value, s) != nil || s.PDFSHA256 != pdfHash || len(s.Calls) == 0 {
 		return nil, fmt.Errorf("%w: incompatible or damaged PDF review", errFactCheckReview)
 	}
+	if msg.continuation != "" && (msg.continuation != sum.Value || !s.canContinue()) {
+		return nil, fmt.Errorf("%w: stale continuation", errFactCheckReview)
+	}
 	return s, nil
+}
+
+func (s *pdfSession) canContinue() bool {
+	if len(s.Calls) < 2 || s.Calls[0].Stage != "pdf_extract" {
+		return false
+	}
+	last := s.Calls[len(s.Calls)-1]
+	return (last.Stage == "pdf_verify" || last.Stage == "pdf_verify_retry" || last.Stage == "pdf_verify_targeted") && last.Limit == 4096 && truncated(last.Response)
 }
 
 func (s *pdfSession) save(ctx context.Context) error {
@@ -76,12 +90,22 @@ func (s *pdfSession) save(ctx context.Context) error {
 	}
 	u := attemptUpdate(s.msg, s.msg.owner)
 	// A timed-out worker must never overwrite its successor's candidate.
+	lease := types.TransactWriteItem{ConditionCheck: &types.ConditionCheck{
+		TableName: u.TableName, Key: u.Key, ConditionExpression: aws.String("#hold = :owner"),
+		ExpressionAttributeNames:  map[string]string{"#hold": reviewHoldField(s.msg)},
+		ExpressionAttributeValues: map[string]types.AttributeValue{":owner": u.ExpressionAttributeValues[":owner"]},
+	}}
+	// Arm the next delivery atomically with the truncated reply. Ordinary
+	// claims clear the marker. Only the capped claim can consume it without incrementing.
+	if s.canContinue() {
+		check := lease.ConditionCheck
+		check.ExpressionAttributeNames["#resume"] = reviewHoldField(s.msg) + "_resume"
+		check.ExpressionAttributeValues[":digest"] = &types.AttributeValueMemberS{Value: digest(b)}
+		lease = types.TransactWriteItem{Update: &types.Update{TableName: u.TableName, Key: u.Key, ConditionExpression: check.ConditionExpression,
+			ExpressionAttributeNames: check.ExpressionAttributeNames, ExpressionAttributeValues: check.ExpressionAttributeValues, UpdateExpression: aws.String("SET #resume = :digest")}}
+	}
 	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
-		{ConditionCheck: &types.ConditionCheck{
-			TableName: u.TableName, Key: u.Key, ConditionExpression: aws.String("#hold = :owner"),
-			ExpressionAttributeNames:  map[string]string{"#hold": reviewHoldField(s.msg)},
-			ExpressionAttributeValues: map[string]types.AttributeValue{":owner": u.ExpressionAttributeValues[":owner"]},
-		}},
+		lease,
 		{Update: &types.Update{
 			TableName: u.TableName, Key: s.key,
 			UpdateExpression: aws.String("SET pdf_review = :body, pdf_expires_at = :ttl, sha256 = :sum"),
@@ -131,6 +155,9 @@ func (s *pdfSession) generate(ctx context.Context, client *genai.Client, stage, 
 			}
 			return old.Response, nil
 		}
+		if s.msg.continuation != "" && (!s.canContinue() || cfg.MaxOutputTokens != 8192 || s.Calls[len(s.Calls)-1].RequestSHA256 != request) {
+			return nil, fmt.Errorf("%w: continuation restricted to the truncated verification", errFactCheckReview)
+		}
 		if stage == "pdf_repair" {
 			if err := s.reserveRepair(ctx); err != nil {
 				return nil, err
@@ -141,7 +168,7 @@ func (s *pdfSession) generate(ctx context.Context, client *genai.Client, stage, 
 		return client.Models.GenerateContent(ctx, model, contents, cfg)
 	})
 	attempts := 2
-	if stage == "pdf_repair" {
+	if stage == "pdf_repair" || (s != nil && s.msg.continuation != "") {
 		attempts = 1
 	}
 	resp, err := shared.CallGeminiWithRetry(ctx, call, attempts)

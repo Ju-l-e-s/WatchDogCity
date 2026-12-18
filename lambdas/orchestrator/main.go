@@ -524,7 +524,10 @@ func main() {
 func canQueuePDF(item map[string]types.AttributeValue, id string, now time.Time) bool {
 	field := fmt.Sprintf("pdf_hold_%x", sha256.Sum256([]byte(id)))
 	if tries, _ := attrInt(item, field+"_tries"); tries >= 5 {
-		return false
+		marker, ok := item[field+"_resume"].(*types.AttributeValueMemberS)
+		if tries != 5 || !ok || marker.Value == "" || item[field+"_continued"] != nil {
+			return false
+		}
 	}
 	if item[field] == nil {
 		return true

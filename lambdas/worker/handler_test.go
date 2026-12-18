@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/aws/aws-lambda-go/events"
 	"maps"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -173,10 +174,17 @@ func (m *concurrentMockDDB) GetItem(_ context.Context, p *dynamodb.GetItemInput,
 func (m *concurrentMockDDB) TransactWriteItems(_ context.Context, p *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if check := p.TransactItems[0].ConditionCheck; check != nil {
+	check := p.TransactItems[0].ConditionCheck
+	if u := p.TransactItems[0].Update; u != nil && *u.UpdateExpression == "SET #resume = :digest" {
+		check = &types.ConditionCheck{ExpressionAttributeNames: u.ExpressionAttributeNames, ExpressionAttributeValues: u.ExpressionAttributeValues}
+	}
+	if check != nil {
 		owner, _ := m.council[check.ExpressionAttributeNames["#hold"]].(*types.AttributeValueMemberS)
 		if owner == nil || owner.Value != check.ExpressionAttributeValues[":owner"].(*types.AttributeValueMemberS).Value {
 			return nil, &types.TransactionCanceledException{}
+		}
+		if key := check.ExpressionAttributeNames["#resume"]; key != "" {
+			m.council[key] = check.ExpressionAttributeValues[":digest"]
 		}
 		save := p.TransactItems[1].Update
 		v := save.ExpressionAttributeValues
@@ -193,10 +201,11 @@ func (m *concurrentMockDDB) TransactWriteItems(_ context.Context, p *dynamodb.Tr
 		return nil, &types.TransactionCanceledException{}
 	}
 	if other.ConditionCheck != nil {
-		if aws.ToString(u.UpdateExpression) != "SET #hold = :owner, #until = :end ADD pdf_reviews_pending :ids, #tries :one" || !strings.Contains(aws.ToString(u.ConditionExpression), "attribute_not_exists(#hold)") || other.ConditionCheck.Key["id"].(*types.AttributeValueMemberS).Value != id {
+		resume := u.ExpressionAttributeNames["#used"] != ""
+		if !strings.Contains(*u.UpdateExpression, "REMOVE #resume") || !strings.Contains(aws.ToString(u.ConditionExpression), "attribute_not_exists(#hold)") || other.ConditionCheck.Key["id"].(*types.AttributeValueMemberS).Value != id {
 			panic("unguarded claim")
 		}
-		if !strings.Contains(*u.ConditionExpression, "#until < :now") || !strings.Contains(*u.ConditionExpression, "#tries < :max") {
+		if !strings.Contains(*u.ConditionExpression, "#until < :now") || (!resume && !strings.Contains(*u.ConditionExpression, "#tries < :max")) {
 			panic("unbounded claim")
 		}
 		number := func(v types.AttributeValue) int64 {
@@ -213,11 +222,23 @@ func (m *concurrentMockDDB) TransactWriteItems(_ context.Context, p *dynamodb.Tr
 		tries := number(m.council[field+"_tries"])
 		expiry := number(m.council[field+"_until"])
 		_, owner := m.council[field].(*types.AttributeValueMemberS)
-		if tries >= number(u.ExpressionAttributeValues[":max"]) || (m.council[field] != nil && (!owner || expiry == 0 || expiry >= number(u.ExpressionAttributeValues[":now"]))) {
+		blocked := tries >= 5
+		if resume {
+			blocked = tries != 5 || m.council[field+"_continued"] != nil || !reflect.DeepEqual(m.council[field+"_resume"], u.ExpressionAttributeValues[":digest"])
+			if !strings.Contains(*u.ConditionExpression, "#resume = :digest AND attribute_not_exists(#used)") || strings.Contains(*u.UpdateExpression, "#tries") {
+				panic("unguarded continuation")
+			}
+		}
+		if blocked || (m.council[field] != nil && (!owner || expiry == 0 || expiry >= number(u.ExpressionAttributeValues[":now"]))) {
 			return nil, &types.TransactionCanceledException{}
 		}
 		m.council[field] = &types.AttributeValueMemberS{Value: token}
-		m.council[field+"_tries"] = &types.AttributeValueMemberN{Value: strconv.FormatInt(tries+1, 10)}
+		delete(m.council, field+"_resume")
+		if resume {
+			m.council[field+"_continued"] = u.ExpressionAttributeValues[":digest"]
+		} else {
+			m.council[field+"_tries"] = &types.AttributeValueMemberN{Value: strconv.FormatInt(tries+1, 10)}
+		}
 		m.council[field+"_until"] = u.ExpressionAttributeValues[":end"]
 		m.pending[id] = true
 	} else {

@@ -32,6 +32,10 @@ type PublisherEvent struct {
 }
 
 type CouncilRecord struct {
+	Site        *shared.SiteApproval `dynamodbav:"site_approval"`
+	QCStatus    string               `dynamodbav:"qc_status"`
+	ValidatedAt string               `dynamodbav:"qc_validated_at"`
+
 	CouncilID           string          `dynamodbav:"council_id"`
 	Category            string          `dynamodbav:"category"`
 	Date                string          `dynamodbav:"date"`
@@ -69,6 +73,7 @@ type BudgetChangeItem struct {
 }
 
 type DeliberationRecord struct {
+	fingerprint     string
 	ID              string                `dynamodbav:"id"`
 	Counted         bool                  `dynamodbav:"counted"`
 	FactCheckModel  string                `dynamodbav:"fact_check_model"`
@@ -98,12 +103,18 @@ type DeliberationRecord struct {
 // ── JSON output format ────────────────────────────────────────────────────────
 
 type DataJSON struct {
+	withdrawals     map[string]*shared.SiteApproval
 	GeneratedAt     string          `json:"generated_at"`
 	NextCouncilDate string          `json:"next_council_date"`
 	Councils        []CouncilOutput `json:"councils"`
 }
 
 type CouncilOutput struct {
+	Available     int  `json:"available_pdfs,omitempty"`
+	Expected      int  `json:"expected_pdfs,omitempty"`
+	Partial       bool `json:"partial,omitempty"`
+	site          *shared.SiteApproval
+	validatedAt   string
 	CouncilID     string               `json:"id"`
 	Category      string               `json:"category"`
 	Date          string               `json:"date"`
@@ -175,11 +186,36 @@ type VoteCount struct {
 
 func buildDataJSON(ctx context.Context, ddb *dynamodb.Client, councils []CouncilRecord, delibs map[string][]DeliberationRecord) (*DataJSON, error) {
 	out := &DataJSON{
+		withdrawals: make(map[string]*shared.SiteApproval), Councils: []CouncilOutput{},
 		GeneratedAt:     time.Now().UTC().Format(time.RFC3339),
 		NextCouncilDate: fetchNextCouncilDate(ctx, ddb),
 	}
 	for _, c := range councils {
+		if strings.HasPrefix(c.CouncilID, "metadata#") {
+			continue
+		}
 		councilDelibs := delibs[c.CouncilID]
+		if c.Site != nil {
+			if c.Site.Status == "STALE" || c.Site.Status == "QUARANTINED" {
+				out.withdrawals[c.CouncilID] = c.Site
+				continue
+			}
+			if !c.Site.Matches(c.ExpectedPDFIDs, c.TotalPDFs) || c.Processed < c.Site.Seen || c.Processed > c.TotalPDFs {
+				continue
+			}
+			var allowed []DeliberationRecord
+			seen := map[string]bool{}
+			for _, d := range councilDelibs {
+				if d.CouncilID != c.CouncilID || !d.Counted || !strings.HasSuffix(d.PDFURL, "/"+d.ID) || !d.SourceFacts.Reviewed() || d.fingerprint == "" || c.Site.Files[d.ID] != d.fingerprint || seen[d.ID] {
+					continue
+				}
+				seen[d.ID] = true
+				allowed = append(allowed, d)
+			}
+			councilDelibs = allowed
+		} else if c.CompletenessVersion >= 3 || c.QCStatus != "APPROVED" {
+			continue
+		}
 		// Historical APPROVED rows can be incomplete; keep their published
 		// deliberations for now, but never publish an empty shell. Councils
 		// approved under the new completeness gate must still be complete at
@@ -188,16 +224,16 @@ func buildDataJSON(ctx context.Context, ddb *dynamodb.Client, councils []Council
 			log.Printf("skipping empty approved council %s", c.CouncilID)
 			continue
 		}
-		if c.CompletenessVersion >= 1 &&
+		if c.Site == nil && c.CompletenessVersion >= 1 &&
 			(c.TotalPDFs <= 0 || c.Processed != c.TotalPDFs || len(councilDelibs) != c.TotalPDFs) {
 			log.Printf("skipping incomplete approved council %s: total_pdfs=%d processed_pdfs=%d deliberations=%d", c.CouncilID, c.TotalPDFs, c.Processed, len(councilDelibs))
 			continue
 		}
-		if c.CompletenessVersion >= 1 && !hasFactCheckProvenance(councilDelibs) {
+		if (c.Site != nil || c.CompletenessVersion >= 1) && !hasFactCheckProvenance(councilDelibs) {
 			log.Printf("skipping approved council %s with unverified deliberations", c.CouncilID)
 			continue
 		}
-		if c.CompletenessVersion >= 2 && !matchesPDFManifest(c.ExpectedPDFIDs, councilDelibs) {
+		if c.Site == nil && c.CompletenessVersion >= 2 && !matchesPDFManifest(c.ExpectedPDFIDs, councilDelibs) {
 			log.Printf("skipping approved council %s with PDF manifest mismatch", c.CouncilID)
 			continue
 		}
@@ -207,6 +243,7 @@ func buildDataJSON(ctx context.Context, ddb *dynamodb.Client, councils []Council
 		analysis := CouncilAnalysis{}
 
 		co := CouncilOutput{
+			site: c.Site, validatedAt: c.ValidatedAt,
 			CouncilID: c.CouncilID,
 			Category:  c.Category,
 			Date:      c.Date,
@@ -214,6 +251,13 @@ func buildDataJSON(ctx context.Context, ddb *dynamodb.Client, councils []Council
 			Summary:   c.Summary,
 			SourceURL: c.SourceURL,
 			Analysis:  analysis,
+		}
+		if c.TotalPDFs > 0 {
+			co.Expected, co.Available = c.TotalPDFs, len(councilDelibs)
+			co.Partial = (c.Site != nil && !c.Site.Complete) || co.Available != co.Expected || c.Processed != co.Expected
+			if co.Partial {
+				co.Summary = ""
+			}
 		}
 		for _, d := range councilDelibs {
 			facts := publicSourceFacts(d.SourceFacts)
@@ -378,15 +422,42 @@ func publicationAck(id string, data *DataJSON) (*dynamodb.UpdateItemInput, error
 	if id == "" || strings.HasPrefix(id, "metadata#") {
 		return nil, nil
 	}
+	if a := data.withdrawals[id]; a != nil {
+		v, err := attributevalue.Marshal(a)
+		if err != nil {
+			return nil, err
+		}
+		return &dynamodb.UpdateItemInput{
+			TableName: aws.String(os.Getenv("COUNCILS_TABLE")), Key: map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: id}},
+			UpdateExpression: aws.String("REMOVE site_publish_pending"), ConditionExpression: aws.String("site_approval = :site"),
+			ExpressionAttributeValues: map[string]types.AttributeValue{":site": v},
+		}, nil
+	}
 	for _, council := range data.Councils {
 		if council.CouncilID == id {
-			return &dynamodb.UpdateItemInput{
-				TableName:                 aws.String(os.Getenv("COUNCILS_TABLE")),
-				Key:                       map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: id}},
-				UpdateExpression:          aws.String("REMOVE qc_publish_pending"),
-				ConditionExpression:       aws.String("qc_status = :approved"),
-				ExpressionAttributeValues: map[string]types.AttributeValue{":approved": &types.AttributeValueMemberS{Value: "APPROVED"}},
-			}, nil
+			ack := &dynamodb.UpdateItemInput{
+				TableName: aws.String(os.Getenv("COUNCILS_TABLE")), Key: map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: id}}}
+			if a := council.site; a != nil {
+				if council.Available != len(a.Files) {
+					return nil, fmt.Errorf("published subset changed for %s", id)
+				}
+				vals, err := attributevalue.MarshalMap(map[string]any{":site": a, ":ids": a.Manifest, ":n": a.Seen, ":total": council.Expected})
+				if err != nil {
+					return nil, err
+				}
+				ack.UpdateExpression = aws.String("REMOVE site_publish_pending")
+				ack.ConditionExpression = aws.String("site_approval = :site AND expected_pdf_ids = :ids AND processed_pdfs = :n AND total_pdfs = :total")
+				ack.ExpressionAttributeValues = vals
+			} else {
+				ack.UpdateExpression = aws.String("REMOVE qc_publish_pending")
+				ack.ConditionExpression = aws.String("qc_status = :approved AND attribute_not_exists(site_approval)")
+				ack.ExpressionAttributeValues = map[string]types.AttributeValue{":approved": &types.AttributeValueMemberS{Value: "APPROVED"}}
+				if council.validatedAt != "" {
+					*ack.ConditionExpression += " AND qc_validated_at = :ts"
+					ack.ExpressionAttributeValues[":ts"] = &types.AttributeValueMemberS{Value: council.validatedAt}
+				}
+			}
+			return ack, nil
 		}
 	}
 	return nil, fmt.Errorf("council %s absent from uploaded data.json", id)
@@ -430,77 +501,46 @@ func releasePublisherLock(ctx context.Context, owner string) {
 }
 
 func fetchAllData(ctx context.Context, ddb *dynamodb.Client) ([]CouncilRecord, map[string][]DeliberationRecord, error) {
-	// Scan councils with pagination
-	var councils []CouncilRecord
-	var lastKey map[string]types.AttributeValue
-	for {
-		cOut, err := ddb.Scan(ctx, &dynamodb.ScanInput{
-			ConsistentRead: aws.Bool(true),
-			TableName:      aws.String(os.Getenv("COUNCILS_TABLE")),
-			// Hard filter: only QC-approved councils appear on the public website.
-			// Councils without qc_status (pre-gate) are excluded intentionally.
-			FilterExpression: aws.String(
-				"NOT begins_with(council_id, :metaprefix) AND qc_status = :approved",
-			),
-			ExpressionAttributeValues: map[string]types.AttributeValue{
-				":metaprefix": &types.AttributeValueMemberS{Value: "metadata#"},
-				":approved":   &types.AttributeValueMemberS{Value: "APPROVED"},
-			},
-			ExclusiveStartKey: lastKey,
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		var batch []CouncilRecord
-		if err := attributevalue.UnmarshalListOfMaps(cOut.Items, &batch); err != nil {
-			return nil, nil, fmt.Errorf("unmarshal council batch: %w", err)
-		}
-		councils = append(councils, batch...)
-
-		if cOut.LastEvaluatedKey == nil {
-			break
-		}
-		lastKey = cOut.LastEvaluatedKey
+	// Read immutable documents first, then the current approvals. An older
+	// document snapshot can only omit a new approval, never authorize it.
+	rows, err := shared.PaginateScan(ctx, ddb, &dynamodb.ScanInput{
+		ConsistentRead: aws.Bool(true), TableName: aws.String(os.Getenv("DELIBERATIONS_TABLE")),
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-
-	// Only include Conseil municipal in the public website.
-	var filtered []CouncilRecord
-	for _, c := range councils {
-		if c.Category == "" || c.Category == "Conseil municipal" {
-			filtered = append(filtered, c)
-		}
-	}
-	councils = filtered
-
-	// Scan deliberations with pagination
-	var delibs []DeliberationRecord
-	lastKey = nil
-	for {
-		dOut, err := ddb.Scan(ctx, &dynamodb.ScanInput{
-			ConsistentRead:    aws.Bool(true),
-			TableName:         aws.String(os.Getenv("DELIBERATIONS_TABLE")),
-			ExclusiveStartKey: lastKey,
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		var batch []DeliberationRecord
-		if err := attributevalue.UnmarshalListOfMaps(dOut.Items, &batch); err != nil {
-			return nil, nil, fmt.Errorf("unmarshal deliberation batch: %w", err)
-		}
-		delibs = append(delibs, batch...)
-
-		if dOut.LastEvaluatedKey == nil {
-			break
-		}
-		lastKey = dOut.LastEvaluatedKey
-	}
-
-	// Group by council
 	delibMap := make(map[string][]DeliberationRecord)
-	for _, d := range delibs {
+	for _, row := range rows {
+		var d DeliberationRecord
+		if err := attributevalue.UnmarshalMap(row, &d); err != nil {
+			log.Print("excluding unreadable deliberation")
+			continue
+		}
+		d.fingerprint = shared.SiteFingerprint(row)
 		delibMap[d.CouncilID] = append(delibMap[d.CouncilID], d)
 	}
 
+	items, err := shared.PaginateScan(ctx, ddb, &dynamodb.ScanInput{
+		TableName: aws.String(os.Getenv("COUNCILS_TABLE")), ConsistentRead: aws.Bool(true),
+		FilterExpression: aws.String("NOT begins_with(council_id, :metaprefix) AND (attribute_exists(site_approval) OR qc_status = :approved)"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":metaprefix": &types.AttributeValueMemberS{Value: "metadata#"},
+			":approved":   &types.AttributeValueMemberS{Value: "APPROVED"},
+		},
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	var councils []CouncilRecord
+	for _, item := range items {
+		var c CouncilRecord
+		if err := attributevalue.UnmarshalMap(item, &c); err != nil {
+			log.Print("excluding unreadable council")
+			continue
+		}
+		if c.Category == "" || c.Category == "Conseil municipal" {
+			councils = append(councils, c)
+		}
+	}
 	return councils, delibMap, nil
 }

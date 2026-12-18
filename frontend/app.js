@@ -56,6 +56,17 @@ function smartCapitalize(e) { if (!e) return ""; return e.split(" ").map((e, t) 
 function applyAcronyms(e, t) { const n = { ...GLOBAL_GLOSSARY, ...t || {} }; if (0 === Object.keys(n).length) return e; let s = e; return Object.keys(n).sort((e, t) => t.length - e.length).forEach(e => { const t = escapeHTML(n[e]), a = new RegExp(`\\b${e}\\b`, "g"); s = s.replace(a, `<abbr title="${t}" class="cursor-help border-b border-dotted border-brand-300 decoration-brand-300 decoration-2 underline-offset-4" tabindex="0">${e}</abbr>`) }), s }
 function highlightText(e, t, n = null) { let s = escapeHTML(e); if (n && (s = applyAcronyms(s, n)), !t) return s; const a = escapeRegExp(escapeHTML(t)), r = new RegExp(`(${a})`, "gi"); return s.split(/(<[^>]+>)/g).map(e => e.startsWith("<") ? e : e.replace(r, '<mark class="bg-brand-100 text-brand-700 font-bold px-0.5 rounded">$1</mark>')).join("") }
 
+function completeCouncils() {
+    return allCouncils.filter(c => !c.partial);
+}
+
+function coverageText(c) {
+    if (!c.expected_pdfs) return "";
+    const count = Number(c.available_pdfs);
+    const status = c.partial ? "Publication partielle" : "Séance complète";
+    return `${status} · ${count} délibération${count > 1 ? "s" : ""} publiée${count > 1 ? "s" : ""} sur ${Number(c.expected_pdfs)}`;
+}
+
 async function init() {
     console.log("🔍 Chargement des données...");
     try {
@@ -76,8 +87,8 @@ async function init() {
         console.log("📊 Nombre de conseils:", allCouncils.length);
 
         phCapture('data_loaded', {
-          council_count: allCouncils.length,
-          deliberation_count: allCouncils.reduce((a, c) => a + (c.deliberations?.length || 0), 0),
+          council_count: completeCouncils().length,
+          deliberation_count: completeCouncils().reduce((a, c) => a + (c.deliberations?.length || 0), 0),
           load_time_ms: Math.round(performance.now() - loadStartTime)
         });
         phCapture('page_viewed', {view: 'timeline'});
@@ -112,7 +123,7 @@ function getBudgetData() {
     let primitifDate = '';
     
     // Use the most recent published primitive budget, with its council date.
-    allCouncils.forEach(c => {
+    completeCouncils().forEach(c => {
         (c.deliberations || []).forEach(d => {
             const titleUpper = (d.title || "").toUpperCase();
             const breakdown = d.budget_breakdown;
@@ -144,7 +155,7 @@ function getBudgetData() {
     ];
 
     // 3. Classer les autres délibérations financières
-    allCouncils.forEach(c => {
+    completeCouncils().forEach(c => {
         (c.deliberations || []).forEach(d => {
             if (primitifDelib && d.id === primitifDelib.id) return;
             
@@ -253,7 +264,13 @@ function renderDashboard() {
 
 function handleSearch(e) { const t = document.getElementById("nav-search-input"), n = document.getElementById("mobile-search-input"); t && t.value !== e && (t.value = e), n && n.value !== e && (n.value = e), clearTimeout(searchTimeout), searchTimeout = setTimeout(() => { searchQuery = e.toLowerCase().trim(), visibleCouncilsCount = (searchQuery || selectedTopics.length > 0) ? 5 : 2, render() }, 300) }
 function loadMore() { visibleCouncilsCount += 2, render(); phCapture('load_more_clicked', {visible_count: visibleCouncilsCount}); }
-function updateStats() { const e = document.getElementById("stat-councils"), t = document.getElementById("stat-deliberations"); e && (e.textContent = allCouncils.length), t && (t.textContent = allCouncils.reduce((e, t) => e + (t.deliberations?.length || 0), 0)) }
+function updateStats() {
+    const complete = completeCouncils();
+    const councils = document.getElementById("stat-councils");
+    const deliberations = document.getElementById("stat-deliberations");
+    if (councils) councils.textContent = complete.length;
+    if (deliberations) deliberations.textContent = complete.reduce((n, c) => n + (c.deliberations?.length || 0), 0);
+}
 function formatDate(e) { if (!e) return "Date inconnue"; try { const t = new Date(e); return isNaN(t.getTime()) ? e : t.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) } catch (t) { return e } }
 
 function formatBudget(val) {
@@ -318,7 +335,7 @@ function getAvailableTopics() {
 
 function getTopicCounts() {
     const counts = {};
-    allCouncils.forEach(c => {
+    completeCouncils().forEach(c => {
         (c.deliberations || []).forEach(d => {
             if (d.topic_tag) {
                 counts[d.topic_tag] = (counts[d.topic_tag] || 0) + 1;
@@ -393,14 +410,14 @@ function renderTopicDropdown() {
     if (!listContainer || !btnText) return;
 
     const topics = getAvailableTopics();
-    const counts = getTopicCounts();
+    const counts = allCouncils.some(c => c.partial) ? null : getTopicCounts();
 
     // 1. Render dropdown checkbox options
     let listHtml = '';
     topics.forEach(topic => {
         const isChecked = selectedTopics.includes(topic);
         const color = COLORS[topic] || COLORS['Autres'];
-        const count = counts[topic] || 0;
+        const count = counts ? `(${counts[topic] || 0})` : "";
         
         listHtml += `
             <label class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50 cursor-pointer text-sm text-slate-700 transition-colors">
@@ -410,7 +427,7 @@ function renderTopicDropdown() {
                        onchange="handleTopicToggle('${topic.replace(/'/g, "\\'")}')">
                 <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span>
                 <span class="flex-1 truncate">${topic}</span>
-                <span class="text-xs text-slate-400 font-medium">(${count})</span>
+                <span class="text-xs text-slate-400 font-medium">${count}</span>
             </label>
         `;
     });
@@ -500,9 +517,10 @@ function render() {
         const section = document.createElement("section");
         section.className = "council-group animate-slide-up mb-20";
         section.id = `council-group-${index}`;
-        const dateStr = formatDate(council.date), delibCount = council.deliberations?.length || 0, title = escapeHTML(council.title);
-        let rawSummary = (council.summary || "").replace(/\s+/g, " ").trim();
-        if (!rawSummary || rawSummary === council.title || rawSummary.length < 10) rawSummary = `Ce conseil a traité ${delibCount} délibérations.`;
+        const dateStr = formatDate(council.date), title = escapeHTML(council.title);
+        const coverage = coverageText(council);
+        const notice = coverage ? `<p class="font-semibold text-slate-700">${coverage}</p>
+            ${council.partial ? '<p>Cette séance est exclue des statistiques et synthèses globales.</p>' : ''}` : "";
 
         const agendaHtml = council.agenda ? `<div class="badge-agenda"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>${council.agenda}</div>` : "";
         
@@ -520,7 +538,7 @@ function render() {
         const hasVotesFromDelibs = votedDelibs.length > 0;
 
         let analysisHtml = "";
-        if (council.analysis || allDelibs.length) {
+        if (!council.partial && (council.analysis || allDelibs.length)) {
             if (allDelibs.length || hasVotesFromDelibs) {
                 analysisHtml = `<div class="analysis-grid grid grid-cols-1 gap-4 mt-6">`;
                 analysisHtml += renderCouncilFinanceCard(allDelibs);
@@ -569,6 +587,7 @@ function render() {
                 <div class="px-4 pt-5 pb-[10px] md:px-12 md:py-10 border-b border-slate-100/60">
                     ${agendaHtml}
                     <h3 class="text-2xl md:text-3xl font-bold text-slate-900 pt-4 md:pt-0 mb-4 tracking-tight">${title}</h3>
+                    ${notice}
                     ${analysisHtml}
                 </div>
                 <div class="divide-y divide-slate-100/50">${council.deliberations.map(d => renderDeliberationRow(d)).join("")}</div>

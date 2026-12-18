@@ -65,7 +65,7 @@ func (d *notifierDeps) releaseSnapshot(ctx context.Context, request releaseReque
 		return brevoCampaignInfo{}, "", err
 	}
 	var params NewsletterParams
-	if council.QCStatus != "APPROVED" || (council.Category != "" && council.Category != "Conseil municipal") ||
+	if !council.ready() || (council.Category != "" && council.Category != "Conseil municipal") ||
 		council.NewsletterCampaignID != request.CampaignID || council.NewsletterSentAt != "" ||
 		json.Unmarshal([]byte(council.NewsletterParamsJSON), &params) != nil || params.FactCheckVersion < 1 {
 		return brevoCampaignInfo{}, "", errors.New("campaign must be the saved draft of an APPROVED, fact-checked council")

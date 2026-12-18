@@ -84,26 +84,7 @@ var factCheckSchema = &genai.Schema{
 	Required: []string{"checked_fields", "coverage", "findings"},
 }
 
-func factCheckPayload(result *GeminiResult) ([]byte, error) {
-	return json.Marshal(map[string]any{
-		"title":            result.Title,
-		"summary":          result.Summary,
-		"topic_tag":        result.TopicTag,
-		"is_substantial":   result.IsSubstantial,
-		"acronyms":         result.Acronyms,
-		"analysis_data":    result.AnalysisData,
-		"budget_impact":    result.BudgetImpact,
-		"budget_type":      result.BudgetType,
-		"budget_note":      result.BudgetNote,
-		"budget_breakdown": result.BudgetBreakdown,
-		"budget_changes":   result.BudgetChanges,
-		"climate_impact":   result.ClimateImpact,
-		"key_points":       result.KeyPoints,
-		"vote":             result.Vote,
-		"disagreements":    result.Disagreements,
-		"critical_facts":   result.CriticalFacts,
-	})
-}
+func factCheckPayload(result *GeminiResult) ([]byte, error) { return result.FactCheckPayload() }
 
 func factCheckModel() string {
 	if model := strings.TrimSpace(os.Getenv("GEMINI_FACT_CHECK_MODEL")); model != "" {
@@ -172,7 +153,7 @@ func (s *pdfSession) verify(ctx context.Context, apiKey string, pdfBytes []byte,
 		return fmt.Errorf("%w: corrected payload changed", errFactCheckReview)
 	}
 	targets := financialTargets(result)
-	contents, err := fundingFactCheckContents(pdfBytes, payload, targets, result.budgetNoteBeforeProjection)
+	contents, err := fundingFactCheckContents(pdfBytes, payload, targets, result.BudgetNoteBeforeProjection)
 	if err != nil {
 		return err
 	}

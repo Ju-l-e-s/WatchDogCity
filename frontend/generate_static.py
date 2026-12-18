@@ -187,6 +187,12 @@ def main():
         reverse=True
     )
 
+    def coverage(c):
+        if not c.get("expected_pdfs"):
+            return ""
+        status = "Publication partielle" if c.get("partial") else "Séance complète"
+        return f"{status} · {int(c['available_pdfs'])} délibérations publiées sur {int(c['expected_pdfs'])}"
+
     all_deliberations = []
     themes = {}
 
@@ -195,6 +201,7 @@ def main():
         c_title = c.get('title', f"Conseil municipal du {c_date}")
 
         for d in c.get('deliberations', []):
+            d['partial'] = c.get('partial', False)
             d['council_date'] = c_date
             d['council_title'] = c_title
             all_deliberations.append(d)
@@ -220,12 +227,13 @@ def main():
         c_title = c.get('title', '')
         dels = c.get('deliberations', [])
         financial_count = sum(1 for d in dels if financial_amount(d))
+        finances = "" if c.get("partial") else f"{financial_count} délibération{'s' if financial_count != 1 else ''} avec montant financier"
         home_content += f"""
         <div class="card">
             <h2><a href="/conseils/{c_date}/">{html.escape(c_title)}</a></h2>
-            <div class="meta">🗓 {c_date} &nbsp;|&nbsp; 📝 {len(dels)} délibérations</div>
+            <div class="meta">🗓 {c_date} &nbsp;|&nbsp; 📝 {coverage(c) or str(len(dels)) + " délibérations"}</div>
             <p>{html.escape(c.get('summary', '')[:150])}...</p>
-            <div class="budget">{financial_count} délibération{'s' if financial_count != 1 else ''} avec montant financier</div>
+            <div class="budget">{finances}</div>
         </div>"""
     home_content += "</div>"
 
@@ -245,7 +253,7 @@ def main():
         dels = c.get('deliberations', [])
 
         page_title = f"{c_title} - {c_date}"
-        page_desc = c.get('summary', f"Toutes les délibérations du {c_title}")
+        page_desc = coverage(c) or c.get('summary', f"Toutes les délibérations du {c_title}")
         breadcrumb = f'<a href="/">Accueil</a> > {c_date}'
 
         content = f"<h1>{html.escape(c_title)}</h1><p>{html.escape(page_desc)}</p><h2>Délibérations ({len(dels)})</h2><div class=\"grid\">"
@@ -366,7 +374,7 @@ def main():
         write_page(f"themes/{t_slug}/index.html", generate_html(title, desc, f"/themes/{t_slug}/", content, breadcrumb, schema_theme), f"/themes/{t_slug}/")
 
     # 5. Page Budget
-    budget_dels = sorted([d for d in all_deliberations if financial_amount(d)],
+    budget_dels = sorted([d for d in all_deliberations if not d["partial"] and financial_amount(d)],
                          key=lambda x: x.get('budget_impact', 0), reverse=True)
 
     b_title = "Décisions financières"

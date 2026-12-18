@@ -219,6 +219,8 @@ class WatchdogStack(Stack):
         ))
         councils_table.grant(aggregator, "dynamodb:GetItem", "dynamodb:UpdateItem")
         deliberations_table.grant_read_data(aggregator)
+        aggregator.grant_invoke(orchestrator)
+        orchestrator.add_environment("AGGREGATOR_FUNCTION_NAME", aggregator.function_name)
 
         # ── Lambda: Validator (QC gateway) ───────────────────────────────────
         validator_gemini_model = os.environ.get("GEMINI_NEWSLETTER_WRITE_MODEL") or "gemini-3.8-flash"

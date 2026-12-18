@@ -49,16 +49,16 @@ func TestProjectionNativeReplays(t *testing.T) {
 
 				if !strings.HasPrefix(doc.ID, "D23") {
 					require.Equal(t, before.BudgetNote, after.BudgetNote)
-					require.Empty(t, after.budgetNoteBeforeProjection)
+					require.Empty(t, after.BudgetNoteBeforeProjection)
 					return
 				}
-				require.Equal(t, before.BudgetNote, after.budgetNoteBeforeProjection)
+				require.Equal(t, before.BudgetNote, after.BudgetNoteBeforeProjection)
 				require.NotEqual(t, before.BudgetNote, after.BudgetNote)
 
 				payload, err := factCheckPayload(after)
 				require.NoError(t, err)
 				require.NotContains(t, string(payload), before.BudgetNote)
-				contents, err := pdfFactCheckContents(pdf, payload, financialTargets(after), after.budgetNoteBeforeProjection)
+				contents, err := pdfFactCheckContents(pdf, payload, financialTargets(after), after.BudgetNoteBeforeProjection)
 				require.NoError(t, err)
 				require.Equal(t, pdf, contents[0].Parts[0].InlineData.Data)
 				require.Contains(t, contents[0].Parts[2].Text, after.BudgetNote)
@@ -186,7 +186,7 @@ func TestProjectionFreeTextDoesNotCreateEvidence(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, r.CriticalFacts, got.CriticalFacts)
 	require.NotContains(t, got.BudgetNote, "encaissée")
-	require.Equal(t, r.BudgetNote, got.budgetNoteBeforeProjection)
+	require.Equal(t, r.BudgetNote, got.BudgetNoteBeforeProjection)
 	payload, err := factCheckPayload(got)
 	require.NoError(t, err)
 	require.NotContains(t, string(payload), "encaissée")
@@ -252,8 +252,8 @@ func TestSeparateAmountsPreserveEvidence(t *testing.T) {
 	require.Zero(t, got.BudgetImpact)
 	require.Equal(t, "AUCUN", got.BudgetType)
 	require.Empty(t, got.BudgetNote)
-	require.Contains(t, got.budgetNoteBeforeProjection, "4700")
-	require.Contains(t, got.budgetNoteBeforeProjection, r.BudgetNote)
+	require.Contains(t, got.BudgetNoteBeforeProjection, "4700")
+	require.Contains(t, got.BudgetNoteBeforeProjection, r.BudgetNote)
 	require.False(t, got.SourceFacts.Reviewed())
 	require.Len(t, got.SourceFacts.Facts, 5)
 	require.Equal(t, r.CriticalFacts, got.SourceFacts.Facts)

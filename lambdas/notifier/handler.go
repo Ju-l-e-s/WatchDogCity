@@ -46,6 +46,12 @@ type NotifierEvent struct {
 // ── DynamoDB records (minimal projection) ────────────────────────────────────
 
 type councilRec struct {
+	Site                *shared.SiteApproval `dynamodbav:"site_approval"`
+	Total               int                  `dynamodbav:"total_pdfs"`
+	Processed           int                  `dynamodbav:"processed_pdfs"`
+	Manifest            []string             `dynamodbav:"expected_pdf_ids"`
+	CompletenessVersion int                  `dynamodbav:"qc_completeness_version"`
+
 	CouncilID              string `dynamodbav:"council_id"`
 	Title                  string `dynamodbav:"title"`
 	Date                   string `dynamodbav:"date"`
@@ -97,6 +103,16 @@ func HandleRequest(ctx context.Context, event NotifierEvent) error {
 	return sharedDeps.handle(ctx, event)
 }
 
+func (c *councilRec) ready() bool {
+	if c.QCStatus != "APPROVED" {
+		return false
+	}
+	if c.Site != nil || c.CompletenessVersion >= 3 {
+		return c.Processed == c.Total && c.Site.Matches(c.Manifest, c.Total) && c.Site.Complete
+	}
+	return c.Total == c.Processed && (c.Manifest == nil || shared.ValidManifest(c.Manifest, c.Total))
+}
+
 func (d *notifierDeps) handle(ctx context.Context, event NotifierEvent) error {
 	if d.brevoListID == 3 && event.TestListID == nil && !event.ReconcileOnly {
 		return errors.New("production draft list must differ from test list 3")
@@ -125,7 +141,7 @@ func (d *notifierDeps) handle(ctx context.Context, event NotifierEvent) error {
 	if err != nil {
 		return fmt.Errorf("fetch council %s: %w", event.CouncilID, err)
 	}
-	if council.QCStatus != "APPROVED" || (council.Category != "" && council.Category != "Conseil municipal") {
+	if !council.ready() || (council.Category != "" && council.Category != "Conseil municipal") {
 		return fmt.Errorf("council %s must be an APPROVED Conseil municipal", event.CouncilID)
 	}
 	if council.NewsletterCampaignID != 0 {
@@ -171,7 +187,7 @@ func (d *notifierDeps) handle(ctx context.Context, event NotifierEvent) error {
 	if err != nil {
 		return err
 	}
-	if latest.QCStatus != "APPROVED" || latest.NewsletterParamsJSON != council.NewsletterParamsJSON {
+	if !latest.ready() || latest.NewsletterParamsJSON != council.NewsletterParamsJSON {
 		return errors.New("approved newsletter changed while preparing draft; retry with current content")
 	}
 	draftOnly := event.DraftOnly || council.NewsletterDraftOnly || latest.NewsletterDraftOnly
@@ -208,7 +224,7 @@ func (d *notifierDeps) handleTest(ctx context.Context, event NotifierEvent) erro
 	if council.NewsletterDraftOnly {
 		return errors.New("this council is restricted to draft_only")
 	}
-	if council.QCStatus != "APPROVED" || council.Category != "Conseil municipal" {
+	if !council.ready() || council.Category != "Conseil municipal" {
 		return fmt.Errorf("test council must be an APPROVED Conseil municipal")
 	}
 	var params shared.NewsletterParams
@@ -349,7 +365,7 @@ func (d *notifierDeps) reconcileCampaign(ctx context.Context, councilID string) 
 	if err != nil {
 		return err
 	}
-	if council.QCStatus != "APPROVED" || council.NewsletterCampaignID == 0 {
+	if !council.ready() || council.NewsletterCampaignID == 0 {
 		return fmt.Errorf("council %s has no APPROVED production campaign to reconcile", councilID)
 	}
 	sent, err := d.syncSentCampaign(ctx, councilID, council.NewsletterCampaignID)

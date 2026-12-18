@@ -81,6 +81,7 @@ type orchestrator struct {
 	queueURL           string
 	publisherFnName    string
 	validatorFnName    string
+	aggregatorFnName   string
 }
 
 // buildCouncilUpdateInput crafts the conditional UpdateItem that creates or
@@ -99,7 +100,7 @@ func buildCouncilUpdateInput(table string, c CouncilListing, expectedIDs []strin
 		Key: map[string]types.AttributeValue{
 			"council_id": &types.AttributeValueMemberS{Value: c.CouncilID},
 		},
-		ConditionExpression: aws.String("attribute_not_exists(qc_status) AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)"),
+		ConditionExpression: aws.String("attribute_not_exists(qc_status) AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending) AND attribute_not_exists(site_approval)"),
 		UpdateExpression: aws.String(
 			"SET title = :t, summary = :s, category = :c, #date = :d, " +
 				"source_url = :u, total_pdfs = :tp, expected_pdf_ids = :ids, " +
@@ -156,15 +157,14 @@ func (o *orchestrator) getCouncilWithRetry(ctx context.Context, councilID string
 	return o.ddb.GetItem(ctx, input)
 }
 
-func (o *orchestrator) handle(ctx context.Context, event OrchestratorEvent) error {
+func (o *orchestrator) handle(ctx context.Context, event OrchestratorEvent) (result error) {
 	if event.DraftOnly != (event.TargetURL != "") {
 		return fmt.Errorf("pilot requires target_url and draft_only together")
 	}
 	var errs []error
 	if !event.DraftOnly {
-		if err := o.reconcileQC(ctx); err != nil {
-			errs = append(errs, err)
-		}
+		// Reconcile even if the listing fails, after checking known manifests.
+		defer func() { result = errors.Join(result, o.reconcileQC(ctx)) }()
 		// 1. Gérer la date du prochain conseil
 		nextDate, err := o.scraper.ScrapeNextCouncilDate(ctx, nextCouncilURL)
 		if err != nil {
@@ -215,10 +215,10 @@ func (o *orchestrator) handle(ctx context.Context, event OrchestratorEvent) erro
 					return fmt.Errorf("pilot requires a new or draft-only council")
 				}
 			}
-			if protected && (existing.Item["expected_pdf_ids"] == nil || existing.Item["qc_status"] != nil) {
+			if existing.Item["site_approval"] == nil && protected && (existing.Item["expected_pdf_ids"] == nil || existing.Item["qc_status"] != nil) {
 				continue
 			}
-			if status, ok := existing.Item["qc_status"].(*types.AttributeValueMemberS); ok && status.Value == "QUARANTINED" {
+			if status, ok := existing.Item["qc_status"].(*types.AttributeValueMemberS); ok && status.Value == "QUARANTINED" && existing.Item["site_approval"] == nil {
 				continue
 			}
 			processed, okP := attrInt(existing.Item, "processed_pdfs")
@@ -260,6 +260,11 @@ func (o *orchestrator) handle(ctx context.Context, event OrchestratorEvent) erro
 					}
 					currentIDs, manifestErr := expectedPDFIDs(pdfs)
 					if manifestErr != nil || !slices.Equal(currentIDs, storedIDs) {
+						if manifestErr == nil && len(currentIDs) > 0 && !event.DraftOnly {
+							if e := o.withdrawChangedManifest(ctx, council.CouncilID, existing.Item); e != nil {
+								errs = append(errs, e)
+							}
+						}
 						errs = append(errs, fmt.Errorf("council %s: municipality PDF manifest changed (%d stored, %d current): %v", council.CouncilID, len(storedIDs), len(currentIDs), manifestErr))
 						continue
 					}
@@ -347,10 +352,15 @@ func (o *orchestrator) handle(ctx context.Context, event OrchestratorEvent) erro
 			input.ConditionExpression = aws.String(*input.ConditionExpression + " AND (attribute_not_exists(council_id) OR newsletter_draft_only = :draft)")
 			input.ExpressionAttributeValues[":draft"] = &types.AttributeValueMemberBOOL{Value: true}
 		}
-		if protected {
+		if protected || existing.Item["site_approval"] != nil {
 			// Never replace a manifest under review. Only redeliver missing work.
 			var stored []string
 			if err := attributevalue.Unmarshal(existing.Item["expected_pdf_ids"], &stored); err != nil || !slices.Equal(stored, expectedIDs) {
+				if err == nil && !event.DraftOnly {
+					if e := o.withdrawChangedManifest(ctx, council.CouncilID, existing.Item); e != nil {
+						errs = append(errs, e)
+					}
+				}
 				errs = append(errs, fmt.Errorf("council %s: protected manifest mismatch", council.CouncilID))
 				continue
 			}
@@ -512,6 +522,7 @@ func init() {
 		deliberationsTable: os.Getenv("DELIBERATIONS_TABLE"),
 		queueURL:           os.Getenv("PDF_QUEUE_URL"),
 		validatorFnName:    os.Getenv("VALIDATOR_FUNCTION_NAME"),
+		aggregatorFnName:   os.Getenv("AGGREGATOR_FUNCTION_NAME"),
 		publisherFnName:    os.Getenv("PUBLISHER_FUNCTION_NAME"),
 	}
 }
@@ -537,23 +548,50 @@ func canQueuePDF(item map[string]types.AttributeValue, id string, now time.Time)
 	return owner && ok && int64(until) < now.UnixMilli()
 }
 
+// A changed source list needs controlled revalidation. Keep the original
+// manifest and counters, withdraw the previous approval and retry the upload.
+func (o *orchestrator) withdrawChangedManifest(ctx context.Context, id string, item map[string]types.AttributeValue) error {
+	var a shared.SiteApproval
+	if prev := item["site_approval"]; prev != nil {
+		if err := attributevalue.Unmarshal(prev, &a); err != nil {
+			return err
+		}
+		if a.Status == "STALE" {
+			return nil
+		}
+	} else {
+		// Keep the legacy approval path for historical councils.
+		if q, ok := item["qc_status"].(*types.AttributeValueMemberS); ok && q.Value == "APPROVED" {
+			return nil
+		}
+		if err := attributevalue.Unmarshal(item["expected_pdf_ids"], &a.Manifest); err != nil {
+			return err
+		}
+	}
+	a.Status = "STALE"
+	stale, err := attributevalue.Marshal(a)
+	if err != nil {
+		return err
+	}
+	_, err = o.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: aws.String(o.councilsTable), Key: map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: id}},
+		UpdateExpression:          aws.String("SET site_approval = :stale, site_publish_pending = :yes"),
+		ConditionExpression:       aws.String("expected_pdf_ids = :ids"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":ids": item["expected_pdf_ids"], ":stale": stale, ":yes": &types.AttributeValueMemberBOOL{Value: true}},
+	})
+	return err
+}
+
 // Read only recovery keys, independently of the municipality's current listing.
 func (o *orchestrator) reconcileQC(ctx context.Context) error {
 	items, err := shared.PaginateScan(ctx, o.ddb, &dynamodb.ScanInput{
 		TableName: aws.String(o.councilsTable), ConsistentRead: aws.Bool(true),
-		ProjectionExpression: aws.String("council_id"),
-		FilterExpression: aws.String("attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending) AND processed_pdfs = total_pdfs AND total_pdfs > :zero AND " +
-			"(((qc_status = :p OR (qc_status = :v AND qc_validation_until < :now)) AND (attribute_not_exists(qc_attempts) OR qc_attempts < :max)) OR " +
-			"(qc_status = :a AND (qc_dispatch_pending = :yes OR qc_publish_pending = :yes OR (qc_draft_pending = :yes AND attribute_not_exists(newsletter_campaign_id)))))"),
+		ProjectionExpression:     aws.String("council_id, processed_pdfs, total_pdfs, qc_status, pdf_review_held, pdf_reviews_pending, site_publish_pending, site_approval.#seen, site_approval.#state, qc_attempts, qc_validation_until, qc_dispatch_pending, qc_publish_pending, qc_draft_pending, newsletter_campaign_id"),
+		FilterExpression:         aws.String("NOT begins_with(council_id, :meta) AND processed_pdfs > :zero AND (site_publish_pending = :yes OR (attribute_exists(expected_pdf_ids) AND attribute_not_exists(qc_status)) OR qc_status IN (:p, :v) OR qc_dispatch_pending = :yes OR qc_publish_pending = :yes OR qc_draft_pending = :yes)"),
+		ExpressionAttributeNames: map[string]string{"#seen": "seen", "#state": "status"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":p":    &types.AttributeValueMemberS{Value: "PENDING"},
-			":v":    &types.AttributeValueMemberS{Value: "VALIDATING"},
-			":a":    &types.AttributeValueMemberS{Value: "APPROVED"},
-			":yes":  &types.AttributeValueMemberBOOL{Value: true},
-			":now":  &types.AttributeValueMemberN{Value: fmt.Sprint(time.Now().UnixMilli())},
-			":zero": &types.AttributeValueMemberN{Value: "0"},
-			":max":  &types.AttributeValueMemberN{Value: "5"},
-		},
+			":meta": &types.AttributeValueMemberS{Value: "metadata#"}, ":zero": &types.AttributeValueMemberN{Value: "0"}, ":yes": &types.AttributeValueMemberBOOL{Value: true},
+			":p": &types.AttributeValueMemberS{Value: "PENDING"}, ":v": &types.AttributeValueMemberS{Value: "VALIDATING"}},
 	})
 	if err != nil {
 		return fmt.Errorf("scan interrupted councils: %w", err)
@@ -564,10 +602,57 @@ func (o *orchestrator) reconcileQC(ctx context.Context) error {
 		if strings.HasPrefix(id, "metadata#") {
 			continue
 		}
-		payload, _ := json.Marshal(map[string]string{"council_id": id})
-		_, err := o.lambda.Invoke(ctx, &awslambda.InvokeInput{FunctionName: aws.String(o.validatorFnName), InvocationType: lambdatypes.InvocationTypeEvent, Payload: payload})
-		if err != nil {
-			failures = append(failures, fmt.Errorf("resume %s: %w", id, err))
+		invoke := func(fn string, site bool) {
+			event := map[string]any{"council_id": id}
+			if site {
+				event["site_only"] = true
+			}
+			payload, _ := json.Marshal(event)
+			_, err := o.lambda.Invoke(ctx, &awslambda.InvokeInput{FunctionName: aws.String(fn), InvocationType: lambdatypes.InvocationTypeEvent, Payload: payload})
+			if err != nil {
+				failures = append(failures, fmt.Errorf("resume %s: %w", id, err))
+			}
+		}
+		n, _ := attrInt(item, "processed_pdfs")
+		total, _ := attrInt(item, "total_pdfs")
+		if n < 1 || total < n {
+			continue
+		}
+		yes := func(k string) bool { v, ok := item[k].(*types.AttributeValueMemberBOOL); return ok && v.Value }
+		blocked := item["pdf_review_held"] != nil || item["pdf_reviews_pending"] != nil
+		status := ""
+		if v, ok := item["qc_status"].(*types.AttributeValueMemberS); ok {
+			status = v.Value
+		}
+		seen := 0
+		if site, ok := item["site_approval"].(*types.AttributeValueMemberM); ok {
+			if state, ok := site.Value["status"].(*types.AttributeValueMemberS); ok && state.Value == "STALE" {
+				if yes("site_publish_pending") {
+					invoke(o.publisherFnName, false)
+				}
+				continue
+			}
+			seen, _ = attrInt(site.Value, "seen")
+		}
+		attempts, _ := attrInt(item, "qc_attempts")
+		if yes("site_publish_pending") || (n != seen && ((status == "" && (blocked || n < total)) || (attempts >= 5 && (status == "PENDING" || status == "VALIDATING")))) {
+			invoke(o.validatorFnName, true)
+		}
+		if n != total || blocked {
+			continue
+		}
+		until, _ := attrInt(item, "qc_validation_until")
+		switch status {
+		case "":
+			invoke(o.aggregatorFnName, false)
+		case "PENDING", "VALIDATING":
+			if attempts < 5 && (status == "PENDING" || int64(until) < time.Now().UnixMilli()) {
+				invoke(o.validatorFnName, false)
+			}
+		case "APPROVED":
+			if yes("qc_dispatch_pending") || yes("qc_publish_pending") || (yes("qc_draft_pending") && item["newsletter_campaign_id"] == nil) {
+				invoke(o.validatorFnName, false)
+			}
 		}
 	}
 	return errors.Join(failures...)

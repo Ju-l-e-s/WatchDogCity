@@ -82,58 +82,9 @@ Règles supplémentaires :
 - Si "has_vote" = true, au moins un des compteurs (pour/contre/abstention) doit être un entier ≥ 0. Total plausible ≤ 60. Un compteur non indiqué reste à null.
 - Ne génère aucun texte en dehors du JSON.` + sourceFactsInstructions
 
-type BudgetBreakdownItem struct {
-	TopicTag string `json:"topic_tag" dynamodbav:"topic_tag"`
-	Label    string `json:"label"     dynamodbav:"label"`
-	Amount   int64  `json:"amount"    dynamodbav:"amount"`
-}
-
-type BudgetChangeItem struct {
-	Scope     string `json:"scope" dynamodbav:"scope"`
-	Direction string `json:"direction" dynamodbav:"direction"`
-	Label     string `json:"label" dynamodbav:"label"`
-	Amount    int64  `json:"amount" dynamodbav:"amount"`
-	Period    string `json:"period,omitempty" dynamodbav:"period,omitempty"`
-}
-
-type GeminiResult struct {
-	Title         string            `json:"title"`
-	Summary       string            `json:"summary"`
-	TopicTag      string            `json:"topic_tag"`
-	IsSubstantial bool              `json:"is_substantial"`
-	Acronyms      map[string]string `json:"acronyms"`
-	AnalysisData  struct {
-		Contexte       *string `json:"contexte"`
-		Decision       *string `json:"decision"`
-		Impacts        *string `json:"impacts"`
-		PointsDebattus *string `json:"points_debattus"`
-	} `json:"analysis_data"`
-	BudgetImpact    int64                 `json:"budget_impact"`
-	BudgetType      string                `json:"budget_type"`
-	BudgetNote      string                `json:"budget_note"`
-	BudgetBreakdown []BudgetBreakdownItem `json:"budget_breakdown"`
-	BudgetChanges   []BudgetChangeItem    `json:"budget_changes"`
-	ClimateImpact   string                `json:"climate_impact"`
-	KeyPoints       []string              `json:"key_points"`
-	Vote            struct {
-		HasVote    bool `json:"has_vote"`
-		Pour       *int `json:"pour"`
-		Contre     *int `json:"contre"`
-		Abstention *int `json:"abstention"`
-	} `json:"vote"`
-	Disagreements *string             `json:"disagreements"`
-	CriticalFacts []shared.SourceFact `json:"critical_facts,omitempty"`
-	SourceFacts   *shared.SourceFacts `json:"-"`
-
-	// Consumption metadata (populated post-call)
-	InputTokens  int32 `json:"input_tokens"`
-	OutputTokens int32 `json:"output_tokens"`
-	// Set only after the separate PDF fact-check has accepted the public fields.
-	FactCheckModel string `json:"-"`
-	FactCheckedAt  string `json:"-"`
-	// In-memory clue for locating a possible omission in the original PDF.
-	budgetNoteBeforeProjection string
-}
+type BudgetBreakdownItem = shared.QcBudgetBreakdownItem
+type BudgetChangeItem = shared.BudgetChange
+type GeminiResult = shared.PDFResult
 
 // deliberationSchema is the authoritative output contract enforced at the
 // Gemini API boundary. Enum values mirror the validTopicTags / validBudgetTypes
@@ -312,9 +263,9 @@ func (s *pdfSession) prepare(ctx context.Context, resp *genai.GenerateContentRes
 		return nil, err
 	}
 	if originalImpact != result.BudgetImpact {
-		result.budgetNoteBeforeProjection = fmt.Sprintf("%s %d € — %s", originalType, originalImpact, originalBudgetNote)
+		result.BudgetNoteBeforeProjection = fmt.Sprintf("%s %d € — %s", originalType, originalImpact, originalBudgetNote)
 	} else if originalBudgetNote != strings.TrimSpace(result.BudgetNote) {
-		result.budgetNoteBeforeProjection = originalBudgetNote
+		result.BudgetNoteBeforeProjection = originalBudgetNote
 	}
 	if err := validateGeminiResult(result); err != nil {
 		return nil, fmt.Errorf("validate gemini result: %w", err)

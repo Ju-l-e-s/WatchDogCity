@@ -296,10 +296,10 @@ func validatePDFExtraction(ctx context.Context, resp *genai.GenerateContentRespo
 	if err := projectBudgetNote(result); err != nil {
 		return nil, err
 	}
+	if err := recoverSectionChanges(ctx, pdfBytes, result); err != nil {
+		return nil, err
+	}
 	if originalImpact != result.BudgetImpact {
-		if err := recoverSectionChanges(ctx, pdfBytes, result); err != nil {
-			return nil, err
-		}
 		result.budgetNoteBeforeProjection = fmt.Sprintf("%s %d € — %s", originalType, originalImpact, originalBudgetNote)
 	} else if originalBudgetNote != strings.TrimSpace(result.BudgetNote) {
 		result.budgetNoteBeforeProjection = originalBudgetNote

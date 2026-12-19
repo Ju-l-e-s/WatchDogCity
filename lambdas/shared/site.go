@@ -76,3 +76,19 @@ func typedValue(v types.AttributeValue) any {
 		return []any{fmt.Sprintf("%T", v), v}
 	}
 }
+
+// Revision identifies the precise set of approved document fingerprints.
+func (a *SiteApproval) Revision() string {
+	if a == nil {
+		return ""
+	}
+	b, _ := json.Marshal(a)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+// NewsletterProof binds the Validator's exact output to a session and a
+// document revision, independently of any later draft or template edits.
+func NewsletterProof(id, date string, site *SiteApproval, params string) string {
+	b, _ := json.Marshal([]string{id, date, site.Revision(), params})
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}

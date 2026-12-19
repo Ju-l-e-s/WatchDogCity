@@ -63,6 +63,7 @@ type ValidatorHandler struct {
 // ── DynamoDB record types ─────────────────────────────────────────────────────
 
 type councilRec struct {
+	baselineOK           bool
 	Site                 *shared.SiteApproval `dynamodbav:"site_approval"`
 	SitePending          bool                 `dynamodbav:"site_publish_pending"`
 	CouncilID            string               `dynamodbav:"council_id"`
@@ -148,9 +149,7 @@ func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEve
 					}
 					if approved.QcStatus == "APPROVED" && !approved.DispatchPending {
 						if approved.PublishPending {
-							if err := h.invokePublisher(ctx, councilID); err != nil {
-								return err
-							}
+							h.requestPublication(ctx, councilID)
 						}
 						// Brevo may have accepted the original preview. Recover only the draft.
 						if approved.DraftPending && approved.CampaignID == 0 && (approved.Category == "" || approved.Category == "Conseil municipal") {
@@ -211,6 +210,7 @@ func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEve
 	var baseline shared.Baseline
 	if !event.SiteOnly {
 		baseline, err = h.computeBaseline(ctx)
+		council.baselineOK = err == nil
 		if err != nil {
 			log.Printf("warn: baseline unavailable: %v", err)
 		}
@@ -268,6 +268,7 @@ func (h *ValidatorHandler) refreshApprovedNewsletter(ctx context.Context, counci
 		return fmt.Errorf("fetch deliberations for %s: %w", councilID, err)
 	}
 	baseline, err := h.computeBaseline(ctx)
+	council.baselineOK = err == nil
 	if err != nil {
 		log.Printf("warn: compute baseline failed, running without z-score: %v", err)
 		baseline = shared.Baseline{}
@@ -304,13 +305,15 @@ func (h *ValidatorHandler) refreshApprovedNewsletter(ctx context.Context, counci
 		Key: map[string]types.AttributeValue{
 			"council_id": &types.AttributeValueMemberS{Value: councilID},
 		},
-		UpdateExpression:    aws.String("SET newsletter_params_json = :params"),
-		ConditionExpression: aws.String("qc_status = :approved AND attribute_not_exists(newsletter_sent_at)"),
+		UpdateExpression:    aws.String("SET newsletter_params_json = :params, newsletter_proof = :proof, newsletter_checks_ok = :checks"),
+		ConditionExpression: aws.String("qc_status = :approved AND attribute_not_exists(newsletter_sent_at) AND attribute_not_exists(newsletter_reserved) AND attribute_not_exists(newsletter_pending_at)"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":params":   &types.AttributeValueMemberS{Value: string(paramsJSON)},
 			":approved": &types.AttributeValueMemberS{Value: "APPROVED"},
 		},
 	}
+	update.ExpressionAttributeValues[":proof"] = &types.AttributeValueMemberS{Value: shared.NewsletterProof(council.CouncilID, council.Date, council.Site, string(paramsJSON))}
+	update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && len(verdict.Violations) == 0}
 	if err := guardApprovedDocuments(update, council); err != nil {
 		return err
 	}
@@ -464,7 +467,7 @@ func (h *ValidatorHandler) handleApproved(
 		},
 		UpdateExpression: aws.String(
 			"SET qc_status = :a, qc_validated_at = :ts, newsletter_params_json = :p" +
-				", qc_completeness_version = :cv" +
+				", qc_completeness_version = :cv, newsletter_proof = :proof, newsletter_checks_ok = :checks" +
 				", qc_neant_rate = :nr, qc_budget_total = :bt, qc_dispatch_pending = :yes, qc_publish_pending = :publish, qc_draft_pending = :draft REMOVE qc_validation_until",
 		),
 		ConditionExpression:                 aws.String("qc_status = :validating AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)"),
@@ -482,6 +485,8 @@ func (h *ValidatorHandler) handleApproved(
 			":validating": &types.AttributeValueMemberS{Value: "VALIDATING"},
 		},
 	}
+	update.ExpressionAttributeValues[":proof"] = &types.AttributeValueMemberS{Value: shared.NewsletterProof(council.CouncilID, council.Date, council.Site, string(paramsJSON))}
+	update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && len(verdict.Violations) == 0}
 	if err := guardApprovedDocuments(update, council); err != nil {
 		return err
 	}
@@ -498,9 +503,7 @@ func (h *ValidatorHandler) handleApproved(
 
 func (h *ValidatorHandler) dispatchApproved(ctx context.Context, council *councilRec, params *shared.NewsletterParams) error {
 	if council.Site == nil {
-		if err := h.invokePublisher(ctx, council.CouncilID); err != nil {
-			return err
-		}
+		h.requestPublication(ctx, council.CouncilID)
 	}
 	if council.CampaignID == 0 && (council.Category == "" || council.Category == "Conseil municipal") {
 		if err := h.invokeNotifier(ctx, council.CouncilID, params); err != nil {

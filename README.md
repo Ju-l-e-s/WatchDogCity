@@ -25,6 +25,19 @@ Le projet repose sur une infrastructure **100% Serverless** sur AWS, gérée via
 - **Stockage** : DynamoDB pour les données structurées et S3 pour le site statique. Le Worker télécharge les PDF depuis le site municipal. Les réponses privées du Worker sont réutilisables pendant 30 jours dans les entrées `metadata#pdf#` de la table des conseils. Le TTL ne concerne ni les cinq tentatives ni la réservation de correction unique. Une vérification tronquée reprend à 8 192 tokens au lieu de 4 096.
 - **Exploitation**. Le [guide de récupération](docs/technical_handover.md) décrit les alertes, les vérifications et les limites de restauration. Le [schéma du pipeline](ARCHITECTURE.md) détaille les contrôles du Validator.
 
+## Diffusion contrôlée de la newsletter
+
+Le mode par défaut reste **MANUAL**. La pile fixe `NEWSLETTER_AUTO_ENABLED=false`. La configuration seule ne peut donc pas activer les envois automatiques. La confirmation distincte par campagne reste obligatoire pour toute diffusion ou programmation vers la liste #2.
+
+Le [guide du Dispatcher](docs/NEWSLETTER_DISPATCH.md) décrit la simulation `SHADOW`, les preuves nécessaires au parcours manuel, le registre privé S3 et les tests avant mise en service. Les nouveaux brouillons de production v2 utilisent le [modèle HTML embarqué](lambdas/notifier/production.gohtml). Un ancien brouillon ou une séance sans preuve de première découverte ne peut plus être diffusé par `release`.
+
+Les tests suivants utilisent des réponses simulées, une horloge contrôlée et l’instantané local du 22 juin 2026.
+
+```bash
+(cd lambdas/dispatcher && go test -race -count=1 ./...)
+(cd lambdas/notifier && go test -race -count=1 ./...)
+```
+
 ## Suivi et coûts
 
 Les secrets GitHub Actions `OPS_EMAIL` (alertes) et `ADMIN_EMAIL` (contact) alimentent le déploiement CDK. Pour une synthèse locale, fournir des adresses fictives et un ARN ACM de test. Ne jamais publier les fichiers générés dans `cdk.out`.
@@ -75,9 +88,9 @@ Le pilote réussit si le manifeste correspond aux PDF comptés, si le conseil es
 | Mode | Objectif | Opérations | Services externes | Brouillon Brevo | Envoi d'e-mails | Préconditions et autorisations |
 |---|---|---|---|---|---|---|
 | [Aperçu hors ligne](#aperçu-newsletter-hors-ligne) | Relire les paramètres d'un instantané. | `newsletter-test --fixture` sans `--send` lit le JSON local et affiche le sujet, la source et les paramètres. | Aucun. | Aucun. | Aucun. | Fixture locale d'un conseil municipal marqué `APPROVED`, avec identifiant et sujet. Aucun accès AWS ou Brevo requis. |
-| `refresh_newsletter: true` | Régénérer le contenu validé. | Le Validator relance les contrôles qualité sur les délibérations stockées et remplace `newsletter_params_json` si les contrôles passent et que la condition d'écriture tient. | DynamoDB en lecture et écriture, Gemini pour la génération et la vérification. | Aucun changement dans Brevo. | Aucun. | `council_id` d'un conseil municipal `APPROVED`. À l'écriture, le statut doit rester `APPROVED` et `newsletter_sent_at` doit être absent. Autorisation d'invoquer le Validator et de mettre à jour les données réelles. |
+| `refresh_newsletter: true` | Régénérer le contenu validé. | Le Validator relance les contrôles qualité sur les délibérations stockées et remplace `newsletter_params_json` si les contrôles passent et que la condition d'écriture tient. | DynamoDB en lecture et écriture, Gemini pour la génération et la vérification. | Aucun changement dans Brevo. | Aucun. | `council_id` d'un conseil municipal `APPROVED`. À l’écriture, le statut doit rester `APPROVED`, sans verrou de préparation, réservation ni envoi. Autorisation d'invoquer le Validator et de mettre à jour les données réelles. |
 | `draft_only: true` | Préparer la campagne de production pour relecture. | Le Notifier crée ou actualise le brouillon et enregistre son identifiant en DynamoDB. Si Brevo indique un envoi déjà effectué pour la campagne enregistrée, il réconcilie sa date. | DynamoDB et Brevo. Le contenu provient des paramètres stockés par le Validator. | Brouillon de production créé ou mis à jour si la campagne est modifiable. Une campagne déjà envoyée, en cours d'envoi ou programmée reste telle quelle. | Aucun aperçu, envoi ou programmation. | `council_id` d'un conseil `APPROVED`, catégorie `Conseil municipal` ou absente, et `fact_check_version` ≥ 1. Incompatible avec `test_list_id`, `reconcile_only` et `scheduled_at`. Autorisation d'invoquer le Notifier et de modifier les ressources réelles. |
-| `test_list_id: 3` | Recevoir le rendu Brevo sur la liste de test. | Le Notifier lit les paramètres stockés et crée une campagne distincte par invocation. Il ne modifie pas le suivi d'envoi en DynamoDB. | DynamoDB en lecture, Brevo pour la campagne et son envoi. | La campagne de test est créée avant son envoi. Aucun brouillon de production. | Envoi réel à la liste test #3 uniquement. | Événement avec `council_id` et `test_list_id: 3`. Conseil municipal `APPROVED` avec paramètres stockés valides et `fact_check_version` ≥ 1. Autorisation d'invoquer le Notifier et d'envoyer à la liste de test. |
+| `test_list_id: 3` | Recevoir le rendu Brevo sur la liste de test. | Le Notifier lit les paramètres stockés et crée une campagne distincte par invocation hors SHADOW. Il ne modifie pas le suivi d'envoi en DynamoDB. | DynamoDB en lecture, Brevo pour la campagne et son envoi. | La campagne de test est créée avant son envoi. Aucun brouillon de production. | Envoi réel à la liste test #3 uniquement. | Événement avec `council_id` et `test_list_id: 3`. Conseil municipal `APPROVED` avec paramètres stockés valides et `fact_check_version` ≥ 1. Autorisation d'invoquer le Notifier et d'envoyer à la liste de test. |
 
 Les trois modes Lambda requièrent le droit `lambda:InvokeFunction` sur la fonction concernée. Tout envoi ultérieur du brouillon de production reste soumis à la [confirmation distincte](#validation-manuelle-de-la-newsletter). Le détail des contrôles qualité et du pipeline figure dans [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -96,7 +109,7 @@ L'envoi utilise le template Brevo configuré pour le Notifier (actuellement `#7`
 
 Pour tout envoi ou toute programmation vers la liste Brevo de production #2, demander une confirmation explicite dans un message distinct et attendre la réponse affirmative, y compris pour un appel `sendNow`. La validation du contenu, un brouillon et un envoi de test vers la liste #3 sont des étapes indépendantes. En l'absence de confirmation, garder la campagne en brouillon.
 
-Un événement Notifier contenant seulement `council_id` prépare le brouillon de production #2 et une campagne distincte pour la liste test #3. Si `BREVO_TEST_EMAIL` est configuré, le Notifier envoie aussi un aperçu individuel. Pour préparer le brouillon seul, utiliser `draft_only: true`. Le Notifier refuse les demandes de programmation.
+En mode manuel, un événement Notifier contenant seulement `council_id` prépare le brouillon de production #2 et une campagne distincte pour la liste test #3. Si `BREVO_TEST_EMAIL` est configuré, le Notifier envoie aussi un aperçu individuel. Pour préparer le brouillon seul, utiliser `draft_only: true`. Le Notifier refuse les demandes de programmation.
 
 La commande d’administration `release` prépare une demande d’autorisation liée à la campagne et à son contenu. Après confirmation explicite dans un message distinct, la même commande peut envoyer ou programmer cette campagne. L’opérateur utilise une identité AWS dédiée et une clé d’administration séparée. Voir le [mode opératoire et les tests de migration](docs/GEMINI_MIGRATION_BREVO_RELEASE.md).
 

@@ -46,9 +46,11 @@ Chaque fonction lit `GEMINI_MODEL` et `GEMINI_FACT_CHECK_MODEL` dans son environ
 
 ## Commande de diffusion Brevo
 
+Le [registre de diffusion](NEWSLETTER_DISPATCH.md) impose désormais un objet MANUAL versionné, des preuves de séance et une réservation DynamoDB + S3. Les commandes ci-dessous exigent aussi `BREVO_LIST_ID=2`, `NEWSLETTER_LEDGER_BUCKET` et le même `SENDER_EMAIL` que le Notifier. Une ancienne campagne ne doit jamais être réarmée.
+
 ### Permissions et préparation
 
-- Attacher la politique CDK dont l’ARN est fourni dans `NewsletterReleaseOperatorPolicyArn` à une identité d’administration assumée par un opérateur autorisé. Le Notifier a uniquement `GetItem` sur le registre `watchdog-newsletter-releases`. L’opérateur peut y inscrire une autorisation et prendre le verrou de préparation du conseil avec une mise à jour DynamoDB limitée aux attributs concernés. Le registre retient un enregistrement par campagne.
+- Attacher la politique CDK dont l’ARN est fourni dans `NewsletterReleaseOperatorPolicyArn` à une identité d’administration assumée par un opérateur autorisé. Le Notifier a uniquement `GetItem` sur le registre `watchdog-newsletter-releases`. L’opérateur réserve la campagne et la séance dans une transaction commune puis inscrit les deux marqueurs S3. Le registre retient un enregistrement par campagne.
 - Utiliser une clé Brevo d’administration injectée localement dans `WATCHDOG_BREVO_ADMIN_API_KEY`. Ne pas la fournir à la Lambda ou au workflow. Restreindre les opérateurs autorisés à envoyer directement dans l’interface Brevo. Brevo propose seulement `None`, `Read` et `All` pour les campagnes email. La clé qui permet au Notifier de créer des brouillons et des aperçus dispose donc de capacités plus larges chez Brevo. Les protections applicatives et IAM couvrent les chemins WatchDogCity, tandis qu’un usage direct d’une clé Brevo habilitée ou une édition dans l’interface à la toute dernière seconde relève des permissions Brevo. [Permissions Brevo](https://help.brevo.com/hc/en-us/articles/40158285046930-About-API-key-permissions)
 - Vérifier le brouillon dans Brevo, sa liste #2 et son contenu avant de présenter la demande de confirmation. Ajuster `AWS_REGION`, `COUNCILS_TABLE` ou `NEWSLETTER_RELEASES_TABLE` uniquement pour une installation qui utilise d’autres valeurs.
 

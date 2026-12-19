@@ -2,77 +2,24 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
-
-type releaseLedgerFake struct {
-	mu     sync.Mutex
-	writes int
-}
-
-func (s *releaseLedgerFake) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if in.ConditionExpression == nil || *in.ConditionExpression != "attribute_not_exists(campaign_id)" {
-		return nil, fmt.Errorf("missing durable replay guard")
-	}
-	if s.writes != 0 {
-		return nil, &types.ConditionalCheckFailedException{}
-	}
-	s.writes++
-	return &dynamodb.PutItemOutput{}, nil
-}
 
 func TestReleaseRequiresMatchingConfirmationAndBlocksReplay(t *testing.T) {
 	for _, mode := range []string{"now", "schedule", "ambiguous"} {
 		t.Run(mode, func(t *testing.T) {
-			now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
-			request := releaseRequest{CouncilID: "council", CampaignID: 42, Expires: now.Add(10 * time.Minute)}
+			w := scenario(t)
+			now, d, h, store := w.now, w.d, w.http, w
+			request := releaseRequest{CouncilID: w.c.CouncilID, CampaignID: 42, Expires: now.Add(10 * time.Minute)}
 			if mode == "schedule" {
 				request.Schedule = now.Add(time.Hour)
 			}
-			html := "Reviewed content"
-			list := 2
-			h := &fakeHTTP{route: func(req *http.Request) fakeResp {
-				if req.Method == http.MethodGet {
-					return fakeResp{200, fmt.Sprintf(`{"id":42,"status":"draft","modifiedAt":"2026-11-22T11:00:00Z","subject":"Digest","htmlContent":%q,"recipients":{"lists":[%d]}}`, html, list)}
-				}
-				if req.Header.Get("Idempotency-Key") != "" {
-					t.Error("delivery request permits an undocumented transparent replay")
-				}
-				if mode == "schedule" {
-					var body map[string]string
-					if req.Method != http.MethodPut || req.URL.Path != "/v3/emailCampaigns/42" ||
-						json.NewDecoder(req.Body).Decode(&body) != nil || body["scheduledAt"] != "2026-11-22T13:00:00.000Z" {
-						t.Errorf("unexpected schedule request %s %s: %v", req.Method, req.URL.Path, body)
-					}
-				} else if !isSendNowPOST(req) || req.URL.Path != "/v3/emailCampaigns/42/sendNow" {
-					t.Errorf("unexpected release request %s %s", req.Method, req.URL.Path)
-				}
-				if mode == "ambiguous" {
-					return fakeResp{502, ""}
-				}
-				return fakeResp{204, ""}
-			}}
-			ddb := &fakeDDB{getResponse: func(_ *dynamodb.GetItemInput) (*dynamodb.GetItemOutput, error) {
-				return &dynamodb.GetItemOutput{Item: map[string]types.AttributeValue{
-					"qc_status":              &types.AttributeValueMemberS{Value: "APPROVED"},
-					"newsletter_campaign_id": &types.AttributeValueMemberN{Value: "42"},
-					"newsletter_params_json": &types.AttributeValueMemberS{Value: `{"email_subject":"Digest","fact_check_version":1}`},
-				}}, nil
-			}}
-			d := newDeps(ddb, now)
-			d.httpClient, d.brevoListID, d.releasesTable = h, 2, "releases"
-			store := &releaseLedgerFake{}
+			if mode == "ambiguous" {
+				w.status = 502
+			}
 			ctx := context.Background()
 			_, confirm, err := d.releaseSnapshot(ctx, request)
 			if err != nil {
@@ -82,16 +29,16 @@ func TestReleaseRequiresMatchingConfirmationAndBlocksReplay(t *testing.T) {
 			if err := d.release(ctx, store, request, ""); err == nil {
 				t.Fatal("missing consent accepted")
 			}
-			html = "Edited content"
+			w.html = "Edited content"
 			if err := d.release(ctx, store, request, confirm); err == nil {
 				t.Fatal("edited content accepted")
 			}
-			html = "Reviewed content"
-			list = 3
+			w.html = w.original
+			w.list = 3
 			if err := d.release(ctx, store, request, confirm); err == nil {
 				t.Fatal("wrong recipients accepted")
 			}
-			list = 2
+			w.list = 2
 			changed := request
 			changed.Schedule = now.Add(2 * time.Hour)
 			if err := d.release(ctx, store, changed, confirm); err == nil {
@@ -108,13 +55,18 @@ func TestReleaseRequiresMatchingConfirmationAndBlocksReplay(t *testing.T) {
 			}
 
 			if mode == "now" {
-				results := make(chan error, 2)
-				for range 2 {
+				results := make(chan error, 100)
+				for range 100 {
 					go func() { results <- d.release(ctx, store, request, confirm) }()
 				}
-				first, second := <-results, <-results
-				if (first == nil) == (second == nil) {
-					t.Fatalf("expected exactly one successful concurrent release: %v, %v", first, second)
+				var successes int
+				for range 100 {
+					if <-results == nil {
+						successes++
+					}
+				}
+				if successes != 1 {
+					t.Fatalf("concurrent winners: %d", successes)
 				}
 				if mutations() != 1 || store.writes != 1 {
 					t.Fatalf("concurrent release produced %d mutations and %d authorization records", mutations(), store.writes)
@@ -122,6 +74,9 @@ func TestReleaseRequiresMatchingConfirmationAndBlocksReplay(t *testing.T) {
 				return
 			}
 			err = d.release(ctx, store, request, confirm)
+			if mode == "schedule" && w.scheduled != "2026-11-22T13:00:00.000Z" {
+				t.Fatal(w.scheduled)
+			}
 			if mode == "ambiguous" {
 				if err == nil || !strings.Contains(err.Error(), "requires reconciliation") {
 					t.Fatalf("uncertain release did not require reconciliation: %v", err)
@@ -170,5 +125,49 @@ func TestPrepareDraftDoesNotRecreateAfterAmbiguousCreation(t *testing.T) {
 	}
 	if h.count(isCreatePOST) != 1 || h.count(isSendNowPOST) != 0 {
 		t.Fatal("ambiguous draft was recreated or sent")
+	}
+}
+
+// Synthetic copy of the two tracking insertions observed on a Brevo draft.
+func TestBrevoDraftHTML(t *testing.T) {
+	w := scenario(t)
+	ctx := t.Context()
+	r := releaseRequest{CouncilID: w.c.CouncilID, CampaignID: 42, Expires: w.now.Add(time.Minute)}
+	_, originalDigest, err := w.d.releaseSnapshot(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tracking = "utm_source=sendinblue&utm_medium=email&utm_campaign=Newsletter-httpswwwmairie-beglesfrsynthetic-2026-11-20&utm_id=42"
+	sms := `https%3a%2f%2flobservatoiredebegles.fr" style="color: #3B82F6`
+	tracked := strings.Replace(w.original, "sms:?&body=", "sms:?body=", 1)
+	tracked = strings.Replace(tracked, sms, strings.Replace(sms, `"`, "&"+tracking+`"`, 1), 1)
+	tracked = strings.Replace(tracked, `href="`+website+`"`, `href="`+website+"?"+tracking+`"`, 1)
+	tracked = strings.TrimSuffix(tracked, "\n")
+	w.html = tracked
+	_, digest, err := w.d.releaseSnapshot(ctx, r)
+	if err != nil || digest == originalDigest {
+		t.Fatal("expected tracked draft and distinct confirmation", err)
+	}
+	if matchesDraftHTML(tracked, w.original, "Newsletter-other", 42) || matchesDraftHTML(tracked, w.original, "Newsletter-"+w.c.CouncilID+"-"+w.c.Date, 43) {
+		t.Fatal("wrong campaign")
+	}
+	for _, change := range []struct{ old, new string }{
+		{"A &amp; B", "A &amp; C"}, {"?utm_source", "?redirect=evil&utm_source"}, {"utm_id=42", "utm_id=43"},
+		{"utm_medium=email", "utm_medium=email&utm_medium=email"}, {"utm_source=sendinblue", "utm_source=other"},
+		{"utm_campaign=Newsletter", "utm_campaign=Other"}, {"&" + tracking, ""}, {"?" + tracking, ""},
+		{"sms:?body=", "sms:+123?body="}, {"Salut ! Regarde", "Salut ! Visite"},
+		{"https://api.whatsapp.com/", "https://example.invalid/"}, {website + "?", website + ".invalid?"},
+		{"{{ unsubscribe }}", "https://example.invalid/"}, {"</html>", "</html>\n"},
+	} {
+		w.html = strings.Replace(tracked, change.old, change.new, 1)
+		if w.html == tracked {
+			t.Fatal("test did not modify", change.old)
+		}
+		if _, _, err = w.d.releaseSnapshot(ctx, r); err == nil {
+			t.Errorf("accepted change to %q", change.old)
+		}
+	}
+	if w.sends() != 0 || w.writes != 0 {
+		t.Fatal("unexpected side effects")
 	}
 }

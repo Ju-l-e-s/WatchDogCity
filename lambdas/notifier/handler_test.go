@@ -609,17 +609,24 @@ func TestHandle_PreviewAndDraft(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		testEmail string
+		v2        bool
 	}{
 		{name: "manual list 3 only"},
 		{name: "manual draft with sendTest", testEmail: "owner@example.com"},
+		{name: "manual frozen draft and previews", testEmail: "owner@example.com", v2: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			w := scenario(t)
+			params, subject := `{"email_subject":"Sujet validé","fact_check_version":1}`, "Sujet validé"
+			if tc.v2 {
+				params, subject = w.c.NewsletterParamsJSON, "Digest"
+			}
 			ddb := &fakeDDB{getResponse: func(_ *dynamodb.GetItemInput) (*dynamodb.GetItemOutput, error) {
 				return &dynamodb.GetItemOutput{Item: map[string]types.AttributeValue{
 					"council_id":             &types.AttributeValueMemberS{Value: "council-1"},
 					"qc_status":              &types.AttributeValueMemberS{Value: "APPROVED"},
 					"date":                   &types.AttributeValueMemberS{Value: "2026-06-22"},
-					"newsletter_params_json": &types.AttributeValueMemberS{Value: `{"email_subject":"Sujet validé","fact_check_version":1}`},
+					"newsletter_params_json": &types.AttributeValueMemberS{Value: params},
 				}}, nil
 			}}
 			var calls []string
@@ -635,9 +642,9 @@ func TestHandle_PreviewAndDraft(t *testing.T) {
 					if _, scheduled := body["scheduledAt"]; scheduled {
 						t.Error("manual preview must create an unscheduled draft")
 					}
-					var subject string
-					if err := json.Unmarshal(body["subject"], &subject); err != nil || subject != "Sujet validé" {
-						t.Errorf("campaign subject = %q, want Validator content", subject)
+					var got string
+					if err := json.Unmarshal(body["subject"], &got); err != nil || got != subject {
+						t.Errorf("campaign subject = %q, want Validator content", got)
 					}
 					var recipients struct {
 						ListIDs []int `json:"listIds"`
@@ -654,6 +661,9 @@ func TestHandle_PreviewAndDraft(t *testing.T) {
 					}
 					if recipients.ListIDs[0] != 2 {
 						t.Errorf("production campaign targets list %d, want 2", recipients.ListIDs[0])
+					}
+					if tc.v2 && (json.Unmarshal(body["htmlContent"], &got) != nil || got != w.original || body["templateId"] != nil || body["params"] != nil) {
+						t.Fatal("manual draft differs from validated HTML")
 					}
 					calls = append(calls, "create")
 					return fakeResp{201, `{"id":42}`}
@@ -675,7 +685,7 @@ func TestHandle_PreviewAndDraft(t *testing.T) {
 				return fakeResp{500, "unexpected request"}
 			}}
 			d := &notifierDeps{
-				ddb: ddb, httpClient: h, brevoKey: "k", testEmail: tc.testEmail, brevoListID: 2,
+				ddb: ddb, httpClient: h, brevoKey: "k", testEmail: tc.testEmail, brevoListID: 2, controls: w,
 				councilsTable: "councils-test", now: fixedClock(time.Now()),
 			}
 			if err := d.handle(context.Background(), NotifierEvent{

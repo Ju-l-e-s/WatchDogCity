@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"log"
 	"reflect"
 	"slices"
 	"strings"
@@ -75,7 +76,8 @@ func siteApproval(c *councilRec, rows []deliberationRec, verdict shared.Verdict)
 func (h *ValidatorHandler) approveSite(ctx context.Context, c *councilRec, a *shared.SiteApproval) error {
 	if reflect.DeepEqual(a, c.Site) {
 		if c.SitePending {
-			return h.invokePublisher(ctx, c.CouncilID)
+			h.requestPublication(ctx, c.CouncilID)
+			return nil
 		}
 		return nil
 	}
@@ -99,5 +101,14 @@ func (h *ValidatorHandler) approveSite(ctx context.Context, c *councilRec, a *sh
 		return err
 	}
 	c.Site = a
-	return h.invokePublisher(ctx, c.CouncilID)
+	h.requestPublication(ctx, c.CouncilID)
+	return nil
+}
+
+// Publication was durably requested before invocation. Orchestrator recovers
+// that flag independently of the remaining newsletter validation attempts.
+func (h *ValidatorHandler) requestPublication(ctx context.Context, id string) {
+	if err := h.invokePublisher(ctx, id); err != nil {
+		log.Printf("publication still pending: %v", err)
+	}
 }

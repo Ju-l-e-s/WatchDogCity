@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>L'Essentiel du Conseil</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #F3F4F6; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+
+    <table width="100%" border="0" cellspacing="0" cellpadding="0" bgcolor="#F3F4F6" style="table-layout: fixed; padding: 20px 0;">
+        <tr>
+            <td align="center">
+
+                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 620px; background-color: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 8px; overflow: hidden; text-align: left;">
+                    <tr>
+                        <td>
+
+                            <table width="100%" border="0" cellspacing="0" cellpadding="0" style="border-bottom: 1px solid #E5E7EB;">
+                                <tr>
+                                    <td style="padding: 35px 20px 25px 20px;">
+                                        <span style="font-size: 12px; font-weight: 700; color: #6B7280; text-transform: uppercase; letter-spacing: 1.5px;">Observatoire de Bègles</span>
+                                        <h1 style="margin: 12px 0 10px 0; font-size: 32px; color: #111827; line-height: 1.2; font-weight: 800; letter-spacing: -0.5px;">L'Essentiel du Conseil</h1>
+                                        <span style="font-size: 16px; color: #4B5563;">Conseil Municipal du <strong style="color: #111827; font-weight: 700;">{{.CouncilDate}}</strong></span>
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                <tr>
+                                    <td style="padding: 35px 20px;">
+
+                                        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom: 40px;">
+                                            {{if .HasGlobalBudget}}
+                                            <tr>
+                                                <td style="background-color: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 8px; padding: 18px 20px;">
+                                                    <span style="font-size: 12px; font-weight: 700; color: #6B7280; text-transform: uppercase; letter-spacing: 1px;">Impact Financier</span><br>
+                                                    <span style="font-size: 28px; font-weight: 800; color: #111827; line-height: 1.3;">{{.BudgetTotal}} €</span>
+                                                </td>
+                                            </tr>
+                                            <tr><td style="line-height: 12px; height: 12px;">&nbsp;</td></tr>
+                                            {{end}}
+
+                                            <tr>
+                                                <td style="background-color: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 8px; padding: 18px 20px;">
+                                                    <span style="font-size: 12px; font-weight: 700; color: #6B7280; text-transform: uppercase; letter-spacing: 1px;">Climat des Votes</span><br>
+                                                    <span style="font-size: 24px; font-weight: 800; color: {{.ClimatColor}}; line-height: 1.3;">{{.VoteClimat}}</span><br>
+                                                    <span style="font-size: 14px; color: #4B5563; font-weight: 500;">{{.VoteStats}}</span>
+                                                </td>
+                                            </tr>
+                                        </table>
+
+                                        {{if .Adopted}}
+                                        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom: 25px;">
+                                            <tr>
+                                                <td style="font-size: 16px; font-weight: 700; color: #065F46; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #A7F3D0; padding-bottom: 8px;">
+                                                    Décisions adoptées
+                                                </td>
+                                            </tr>
+                                            <tr><td style="line-height: 25px; height: 25px;">&nbsp;</td></tr>
+                                            <tr>
+                                                <td>
+                                                    {{range .Adopted}}
+                                                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom: 25px; border-bottom: 1px solid #F3F4F6;">
+                                                        <tr>
+                                                            <td style="padding-bottom: 25px; text-align: left; vertical-align: top;">
+                                                                <h3 style="margin: 0 0 10px 0; font-size: 20px; color: #111827; font-weight: 700; line-height: 1.3;">{{.Title}}</h3>
+
+                                                                <div style="margin: 0 0 15px 0; line-height: 1;">
+                                                                    <span style="display: inline-block; background-color: #E0F2FE; color: #0369A1; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-right: 6px; margin-bottom: 4px; vertical-align: middle;">{{.Tag}}</span>
+                                                                    {{if .BudgetLabel}}
+                                                                    <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle; white-space: nowrap;">{{.BudgetLabel}}</span>
+                                                                    {{end}}
+                                                                </div>
+
+                                                                <div style="font-size: 16px; color: #4B5563; line-height: 1.6; margin: 0;">
+                                                                    <strong style="color: #111827;">La décision :</strong> {{.Context}}
+                                                                    {{if .Impact}}<br><br>
+                                                                    <strong style="color: #111827;">Concrètement :</strong> {{.Impact}}{{end}}
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    </table>
+                                                    {{end}}
+                                                </td>
+                                            </tr>
+                                        </table>
+                                        {{end}}
+
+                                        {{if .Tensions}}
+                                        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom: 25px;">
+                                            <tr>
+                                                <td style="font-size: 16px; font-weight: 700; color: #991B1B; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #FECACA; padding-bottom: 8px;">
+                                                    Les votes non unanimes
+                                                </td>
+                                            </tr>
+                                            <tr><td style="line-height: 25px; height: 25px;">&nbsp;</td></tr>
+                                            <tr>
+                                                <td>
+                                                    {{range .Tensions}}
+                                                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom: 25px; border-bottom: 1px solid #F3F4F6;">
+                                                        <tr>
+                                                            <td style="padding-bottom: 25px; text-align: left; vertical-align: top;">
+                                                                <h3 style="margin: 0 0 10px 0; font-size: 20px; color: #111827; font-weight: 700; line-height: 1.3;">{{.Title}}</h3>
+
+                                                                <div style="margin: 0 0 15px 0; line-height: 1;">
+                                                                    <span style="display: inline-block; background-color: #FEE2E2; color: #991B1B; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-right: 6px; margin-bottom: 4px; vertical-align: middle;">Vote non unanime</span>
+                                                                    <span style="display: inline-block; background-color: #FEF3C7; color: #92400E; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-right: 6px; margin-bottom: 4px; vertical-align: middle;">🗳️ {{.VoteDetails}}</span>
+                                                                    {{if .BudgetLabel}}
+                                                                    <span style="display: inline-block; background-color: #D1FAE5; color: #065F46; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-bottom: 4px; vertical-align: middle; white-space: nowrap;">{{.BudgetLabel}}</span>
+                                                                    {{end}}
+                                                                </div>
+
+                                                                <div style="font-size: 16px; color: #4B5563; line-height: 1.6; margin: 0;">
+                                                                    <strong style="color: #111827;">Le Contexte :</strong> {{.Context}}
+                                                                    {{if .Impact}}<br><br>
+                                                                    <strong style="color: #111827;">L'impact :</strong> {{.Impact}}{{end}}
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    </table>
+                                                    {{end}}
+                                                </td>
+                                            </tr>
+                                        </table>
+                                        {{end}}
+
+                                        {{if .Briefs}}
+                                        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom: 40px;">
+                                            <tr>
+                                                <td style="background-color: #F9FAFB; padding: 25px 20px; border-radius: 8px; border: 1px solid #E5E7EB;">
+                                                    <h2 style="font-size: 16px; color: #4B5563; text-transform: uppercase; letter-spacing: 1px; margin: 0 0 15px 0; font-weight: 700;">Également au Conseil...</h2>
+                                                    <ul style="margin: 0; padding-left: 20px; color: #374151; font-size: 15px; line-height: 1.6;">
+                                                        {{range .Briefs}}
+                                                        <li style="margin-bottom: 10px;"><strong>{{.Tag}} :</strong> {{.Summary}}</li>
+                                                        {{end}}
+                                                    </ul>
+                                                </td>
+                                            </tr>
+                                        </table>
+                                        {{end}}
+
+                                        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom: 35px;">
+                                            <tr>
+                                                <td style="background-color: #F8FAFC; padding: 30px 20px; border-radius: 12px; border: 1px solid #E2E8F0; text-align: center;">
+                                                    <p style="margin: 0 0 10px 0; font-size: 17px; color: #1E293B; font-weight: 700;">Vous trouvez ce service utile ?</p>
+                                                    <p style="margin: 0 0 20px 0; font-size: 15px; color: #64748B; line-height: 1.5;">
+                                                        L'Observatoire est un projet indépendant. Partagez l'essentiel de Bègles à vos proches en un clic.
+                                                    </p>
+
+                                                    <table border="0" cellspacing="0" cellpadding="0" align="center" style="margin: 0 auto 12px auto;">
+                                                        <tr>
+                                                            <td align="center" bgcolor="#25D366" style="border-radius: 6px;">
+                                                                <a href="https://api.whatsapp.com/send?text=Salut ! Je te conseille de t'abonner à l'Observatoire de Bègles. Ils décryptent le conseil municipal de manière neutre et pédagogique : {{.WebsiteURL}}" target="_blank" style="display: inline-block; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 600; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 6px; vertical-align: middle;">
+                                                                    💬 Partager sur WhatsApp
+                                                                </a>
+                                                            </td>
+                                                        </tr>
+                                                    </table>
+
+                                                    <p style="margin: 12px 0 0 0; font-size: 14px; color: #4B5563;">
+                                                        ou <a href="sms:?&body=Salut ! Regarde ce site, il décrypte les décisions de la mairie de Bègles de façon claire et neutre : {{.WebsiteURL}}" style="color: #3B82F6; text-decoration: underline; font-weight: 600;">l'envoyer par SMS</a>
+                                                    </p>
+                                                </td>
+                                            </tr>
+                                        </table>
+
+                                        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="text-align: center;">
+                                            <tr>
+                                                <td style="font-size: 16px; color: #4B5563; padding-bottom: 20px; font-style: italic;">
+                                                    Ce message ne présente qu'une sélection de quelques délibérations marquantes. L'intégralité du conseil et l'ensemble des délibérations détaillées vous attendent sur l'Observatoire.
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td>
+                                                    <a href="{{.WebsiteURL}}" style="display: inline-block; background-color: #111827; color: #FFFFFF; text-decoration: none; font-weight: 600; font-size: 16px; padding: 18px 36px; border-radius: 6px;">
+                                                        Explorer les {{.TotalDelibsInCouncil}} délibérations
+                                                    </a>
+                                                </td>
+                                            </tr>
+                                        </table>
+
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <table width="100%" border="0" cellspacing="0" cellpadding="0" bgcolor="#F9FAFB" style="border-top: 1px solid #E5E7EB;">
+                                <tr>
+                                    <td style="padding: 35px 20px; text-align: left;">
+                                        <p style="margin: 0 0 15px 0; color: #374151; font-size: 15px; font-weight: 600;">Prochain Conseil : <span style="color: #111827;">{{.NextMeeting}}</span></p>
+                                        <p style="margin: 0; color: #6B7280; font-size: 13px; line-height: 1.5;">Données publiques gratuites sourcées sur mairie-begles.fr</p>
+                                        <p style="margin: 25px 0 0 0; color: #9CA3AF; font-size: 12px;">
+                                            Vous recevez cet email car vous êtes inscrit à l'Observatoire.<br>
+                                            <a href="BREVO_UNSUBSCRIBE_URL" style="color: #6B7280; text-decoration: underline;">Se désabonner</a>
+                                        </p>
+                                    </td>
+                                </tr>
+                            </table>
+
+                        </td>
+                    </tr>
+                </table>
+
+            </td>
+        </tr>
+    </table>
+
+</body>
+</html>

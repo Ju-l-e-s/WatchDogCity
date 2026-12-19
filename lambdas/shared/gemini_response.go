@@ -58,7 +58,7 @@ func ObserveGemini(stage, model string, cfg *genai.GenerateContentConfig, call G
 	return func(ctx context.Context) (*genai.GenerateContentResponse, error) {
 		start := time.Now()
 		resp, err := call(ctx)
-		entry := map[string]any{"event": "gemini_attempt", "stage": stage, "requested_model": model, "duration_ms": time.Since(start).Milliseconds()}
+		entry := map[string]any{"event": "gemini_attempt", "stage": stage, "requested_model": model, "max_output_tokens": cfg.MaxOutputTokens, "duration_ms": time.Since(start).Milliseconds()}
 		if cfg.ThinkingConfig != nil {
 			entry["thinking_level"] = cfg.ThinkingConfig.ThinkingLevel
 		}

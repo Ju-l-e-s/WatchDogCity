@@ -251,3 +251,20 @@ func TestSeparateAmountsNewsletterCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestLimitsAndIncompleteVoteInNewsletter(t *testing.T) {
+	facts := reviewedNewsletterFacts(
+		SourceFact{ID: "decision", Kind: "DECISION", Label: "Autorisation avant le budget", Audience: "BRIEF"},
+		SourceFact{ID: "a", Kind: "FINANCE", Label: "Hors AP", Audience: "SITE", Status: "AUTORISE", Money: &SourceMoney{Role: "PLAFOND", Cents: new(int64(240116400))}},
+		SourceFact{ID: "b", Kind: "FINANCE", Label: "Sur AP", Audience: "SITE", Status: "AUTORISE", Money: &SourceMoney{Role: "PLAFOND", Cents: new(int64(418883300))}},
+	)
+	d := ColdDeliberation{ID: "test", SourceFacts: facts, HasVote: true, Pour: intPtr(30), Contre: intPtr(9)}
+	brief, ok := reviewedBrief(d)
+	if !ok || !strings.Contains(brief, "Hors AP : 2 401 164 € au maximum") || !strings.Contains(brief, "Sur AP : 4 188 833 € au maximum") {
+		t.Fatalf("missing limits in brief: %s", brief)
+	}
+	prompt := buildColdNewsletterPrompt("Conseil", "2026-12-14", []ColdDeliberation{d}, coldNewsletterStats{}, "", 1, 1)
+	if !strings.Contains(prompt, "30/9/inconnu") || strings.Contains(prompt, "hausse de 2 401 164") || !strings.Contains(prompt, separateAmountsLabel) {
+		t.Fatal("inconsistent newsletter input")
+	}
+}

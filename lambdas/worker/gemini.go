@@ -35,6 +35,7 @@ RÈGLES IMPÉRATIVES DE TRAITEMENT :
      * "CAUTION" : La ville se porte garante ou cautionne un prêt (ex: Agence France Locale).
      * "AUCUN" : si et seulement si budget_impact = 0. Tout montant non nul (même faible) DOIT porter le type DÉPENSE, RECETTE ou CAUTION. Réciproquement, budget_impact = 0 impose budget_type = "AUCUN".
    - Pour une délibération qui modifie des crédits ou enveloppes pluriannuelles (AP/CP), n'enregistre PAS ces variations comme une dépense ou une recette dans budget_impact. Mets budget_impact=0, budget_type="AUCUN", et décris chaque variation dans budget_changes avec scope="AP" ou "CP", direction="HAUSSE" ou "BAISSE", le libellé, le montant positif en euros entiers et la période si elle est indiquée. Distingue chaque enveloppe et période ; ne confonds jamais le total CP et une composante AP.
+   - Une limite d’autorisation, même sur AP, ne constitue jamais une variation. Conserve chaque plafond séparément dans FINANCE, rôle PLAFOND, avec son assiette et ses exclusions. Pour budget_changes, uniquement un mouvement AP ou CP adopté ou autorisé, documenté en euros entiers. Recopie exactement label et period du fait FINANCE public signé de même catégorie (MONTANT, COMPOSANTE ou TOTAL, sans dénominateur). Cite dans excerpt la hausse ou baisse avec le montant, ou la cellule signée avec la colonne de variation dans cell. Hors de ces cas conserve le fait précis sans créer de ligne.
    - Pour les autres montants financiers, laisse budget_changes vide. Conserve les montants essentiels signés avec centimes dans critical_facts, en séparant variations et totaux annuels. Un impact positif exige un fait MONTANT, PLAFOND ou TOTAL de même sens et montant arrondi. Sans principal unique (ex. compensations distinctes en fonctionnement et investissement), utilise 0/AUCUN. Ne somme pas de flux hétérogènes.
    - Go reconstruit "budget_note". Préserve chaque clause qui change le montant, le versement ou son délai dans un fait CONDITION avec son propre passage. Indique dans financial_fact_id l'identifiant du fait FINANCE concerné lorsqu'il est identifiable. Un plafond ajustable exige le plafond, l'assiette et une condition distincte pour la règle de réduction. Réserve « forfaitaire » à un forfait attesté. Sans montant principal, laisse "budget_note" vide.
 
@@ -44,6 +45,8 @@ RÈGLES IMPÉRATIVES DE TRAITEMENT :
 
 3. DÉCISION ("decision") :
    - Champ OBLIGATOIRE et non vide : indique ce qui a été décidé ou voté, en une phrase factuelle et simple.
+   - Dans TOUS les champs, suis les articles votés. Une demande autorisée reste à faire, une proposition sous réserve reste conditionnelle, une recherche de financement ne lance pas les travaux. Ne prête aucun acte déjà accompli sans passage probant. Un coût estimatif de projet sans engagement chiffré voté reste PREVU dans FINANCE, avec 0/AUCUN en l'absence de flux principal.
+   - Pour un acompte, indique ce qui est voté, la référence antérieure et la fraction si elle est donnée. Relie chaque CONDITION (mode, signature, solde, délai) à son montant par financial_fact_id, même pour un seul financement. Reprends le passage exact sans ellipse. Distingue aide sollicitée, prestation et coût net conditionnel.
 
 4. IMPACTS CITOYENS ("impacts") :
    - Décris uniquement les changements physiques ou factuels concrets (factual changes) au moyen de verbes d'action concrets (ex: "Remplacement de 4 700 ampoules", "Ouverture de 10 postes").
@@ -249,9 +252,11 @@ func (s *pdfSession) prepare(ctx context.Context, resp *genai.GenerateContentRes
 		return nil, err
 	}
 
+	projectCounts(result.CriticalFacts)
 	if err := validateCriticalFacts(result); err != nil {
 		return nil, fmt.Errorf("validate Gemini source facts: %w", err)
 	}
+	linkGrantSignature(ctx, pdfBytes, result)
 	originalImpact, originalType := result.BudgetImpact, result.BudgetType
 	originalBudgetNote := strings.TrimSpace(result.BudgetNote)
 	if err := projectBudgetNote(result); err != nil {

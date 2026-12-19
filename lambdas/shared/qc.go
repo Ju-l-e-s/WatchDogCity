@@ -177,7 +177,7 @@ func reattributedLandscapeArea(summary, impact string) bool {
 
 // ValidateDeterministic runs per-deliberation invariants D1–D11.
 // Pure function — no AWS calls, no randomness. Same input → same output, every time.
-func ValidateDeterministic(_ CouncilView, delibs []DeliberationView) []Violation {
+func ValidateDeterministic(c CouncilView, delibs []DeliberationView) []Violation {
 	cfg := DefaultQcConfig()
 	var viols []Violation
 
@@ -225,6 +225,12 @@ func ValidateDeterministic(_ CouncilView, delibs []DeliberationView) []Violation
 				DeliberationID: id, Field: "budget_impact",
 				Detail: fmt.Sprintf("budget_impact=%d is negative", d.BudgetImpact),
 			})
+		}
+		if len(d.BudgetChanges) > 0 && (c.RequireFactCheck || d.SourceFacts != nil) {
+			if !d.SourceFacts.Reviewed() || ValidateChangeEvidence(d.BudgetChanges, d.SourceFacts.Facts) != nil {
+				viols = append(viols, Violation{Rule: "D1_BUDGET_CHANGE_EVIDENCE", Severity: SeverityHigh, DeliberationID: id,
+					Field: "budget_changes", Detail: "missing, ambiguous or inconsistent proof of variation"})
+			}
 		}
 		for j, change := range d.BudgetChanges {
 			if (change.Scope != "AP" && change.Scope != "CP" && change.Scope != "AUTRE") ||

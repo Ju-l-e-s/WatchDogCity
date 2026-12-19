@@ -167,6 +167,21 @@ func TestCallFactCheckWithResponseRetry(t *testing.T) {
 		assert.Equal(t, 1, calls)
 	})
 
+	t.Run("incomplete coverage cannot erase a blocker", func(t *testing.T) {
+		facts := reviewCandidate().CriticalFacts
+		incomplete := factCheckFixtureResponse(nil, factCheckFinding{Kind: "UNSUPPORTED", Resolution: "BLOCK", Field: "summary", Claim: "Aide versée", Reason: "Transfert non établi"})
+		calls := 0
+		_, _, err := callFactCheckWithResponseRetry(t.Context(), facts, parseFactCheckResponse, func(context.Context) (*genai.GenerateContentResponse, error) {
+			calls++
+			if calls == 1 {
+				return factCheckResponse(incomplete), nil
+			}
+			return factCheckResponse(factCheckFixtureResponse(facts)), nil
+		})
+		require.ErrorIs(t, err, errFactCheckReview)
+		require.Equal(t, 1, calls)
+	})
+
 	t.Run("fails closed after repeated empty responses", func(t *testing.T) {
 		calls := 0
 		_, _, err := callFactCheckWithResponseRetry(context.Background(), nil, parseFactCheckResponse, func(context.Context) (*genai.GenerateContentResponse, error) {

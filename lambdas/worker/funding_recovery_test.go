@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/watchdog/shared"
+	"google.golang.org/genai"
 )
 
 const fundingFixtures = "corpus/fixtures/funding-review/"
@@ -91,13 +92,24 @@ func TestFundingFrozenCandidates(t *testing.T) {
 		omissions, contradictions int
 		accept                    bool
 	}{
-		{"D23-incomplet", 5, 0, true}, {"D23-complet", 0, 0, true}, {"D23-incorrect", 0, 1, false}, {"D02-sans-delai", 0, 0, true},
+		{"D23-incomplet", 5, 0, false}, {"D23-complet", 0, 0, true}, {"D23-incorrect", 0, 1, false}, {"D02-sans-delai", 0, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, document := fundingCandidate(t, tc.name)
 			report := fundingReplay(t, tc.name, r)
 			raw, err := json.Marshal(report)
 			require.NoError(t, err)
+			// Upper bound on visible JSON bytes attributable to copying labels.
+			// Includes field names and punctuation, excludes reasoning tokens.
+			repeated := 0
+			for _, row := range report.Funding.Checks {
+				for _, match := range row.Matches {
+					encoded, err := json.Marshal(match.CandidateText)
+					require.NoError(t, err)
+					repeated += len(`,"candidate_text":`) + len(encoded)
+				}
+			}
+			t.Logf("report bytes=%d repeated label fields=%d", len(raw), repeated)
 			parsed, err := parseFundingFactCheckResponse(string(raw), r.CriticalFacts)
 			require.NoError(t, err)
 			omissions, contradictions := 0, 0
@@ -135,6 +147,9 @@ func TestFundingFrozenCandidates(t *testing.T) {
 			summary := r.Summary
 			err = verifyFactsWithGemini(context.Background(), "fixture-key", document, r)
 			require.Equal(t, 1, calls)
+			if tc.omissions > 0 {
+				require.ErrorContains(t, err, "funding additions require a new review")
+			}
 			if !tc.accept {
 				require.True(t, isSubstantiveFactCheckRejection(err))
 				require.False(t, r.SourceFacts.Reviewed())
@@ -145,19 +160,10 @@ func TestFundingFrozenCandidates(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, r.SourceFacts.Reviewed())
 			require.Equal(t, summary, r.Summary)
-			require.Len(t, r.CriticalFacts, len(original)+tc.omissions)
-			require.Equal(t, original, r.CriticalFacts[:len(original)])
-			for _, f := range r.CriticalFacts[len(original):] {
-				require.Equal(t, "ARTICLE", f.Audience)
-				require.Equal(t, "fact_subvention_montant", f.FinancialFactID)
-				require.Equal(t, f.Evidence.Excerpt, f.Label)
-				require.Equal(t, strings.TrimRight(f.Label, "."), f.Text())
-			}
+			require.Equal(t, original, r.CriticalFacts)
 			final, _ := factCheckPayload(r)
 			require.Equal(t, digest(final), r.SourceFacts.ReviewedPayloadSHA256)
-			if tc.omissions == 0 {
-				require.Equal(t, before, final)
-			}
+			require.Equal(t, before, final)
 			r.FactCheckedAt = "fixture"
 			r.FactCheckModel = "fixture"
 			h := WorkerHandler{ddb: &mockDDB{}}
@@ -212,6 +218,12 @@ func TestFundingRejectsUnprovedLinksAndUnsafeRepairs(t *testing.T) {
 }
 
 func TestFundingAdditionRequiresNewCoverage(t *testing.T) {
+	t.Run("stale", func(t *testing.T) { checkFundingAddition(t, false) })
+	t.Run("reviewed", func(t *testing.T) { checkFundingAddition(t, true) })
+}
+
+func checkFundingAddition(t *testing.T, fresh bool) {
+	t.Helper()
 	r, pdf := fundingCandidate(t, "D23-incomplet")
 	report := fundingReplay(t, "D23-incomplet", r)
 	raw, err := json.Marshal(report)
@@ -236,8 +248,78 @@ func TestFundingAdditionRequiresNewCoverage(t *testing.T) {
 	s, err = h.loadSession(ctx, msg, pdf)
 	require.NoError(t, err)
 	require.Len(t, s.Added, 5)
+	for _, f := range s.Added {
+		require.Equal(t, "ARTICLE", f.Audience)
+		require.Equal(t, "fact_subvention_montant", f.FinancialFactID)
+		require.Equal(t, f.Evidence.Excerpt, f.Label)
+		require.Equal(t, strings.TrimRight(f.Label, "."), f.Text())
+	}
+	if fresh {
+		// Simulate full review against the regenerated IDs, not the IDs of
+		// the reference fixture. The original candidate has no such clauses.
+		complete, _ := fundingCandidate(t, "D23-complet")
+		next := fundingReplay(t, "D23-complet", complete)
+		all := append(slices.Clone(r.CriticalFacts), s.Added...)
+		var coverage factCheckResult
+		require.NoError(t, json.Unmarshal([]byte(factCheckFixtureResponse(all)), &coverage))
+		next.Coverage = coverage.Coverage
+		for i := range next.Funding.Checks {
+			for j, match := range next.Funding.Checks[i].Matches {
+				for _, added := range s.Added {
+					if match.CandidateText == added.Label {
+						next.Funding.Checks[i].Matches[j].FactID = added.ID
+					}
+				}
+			}
+		}
+		raw, err = json.Marshal(next)
+		require.NoError(t, err)
+		require.NoError(t, s.verify(ctx, "fixture", pdf, r))
+		require.True(t, r.SourceFacts.Reviewed())
+		require.Equal(t, all, r.SourceFacts.Facts)
+		require.Equal(t, digest(s.Corrected), r.SourceFacts.ReviewedPayloadSHA256)
+		require.Equal(t, 2, calls)
+		return
+	}
 	// A repeat of the old report cannot approve the added clauses.
 	require.Error(t, s.verify(ctx, "fixture", pdf, r))
 	require.False(t, r.SourceFacts.Reviewed())
 	require.Greater(t, calls, 1)
+}
+
+func TestFundingVerdictCannotLoseItsOperationOrUncertainty(t *testing.T) {
+	r, _ := fundingCandidate(t, "D23-complet")
+	report := fundingReplay(t, "D23-complet", r)
+	require.NoError(t, validateFundingCoverage(&report, r.CriticalFacts))
+	for i := range r.CriticalFacts {
+		if r.CriticalFacts[i].ID == "versement" {
+			r.CriticalFacts[i].FinancialFactID = "fact_depenses_payees"
+		}
+	}
+	require.ErrorIs(t, validateFundingCoverage(&report, r.CriticalFacts), errFactCheckReview)
+	// Model returns UNCERTAIN without the mandatory finding. A subsequent
+	// clean response cannot erase that unresolved warning.
+	report.Funding.Checks[0] = fundingCoverageCheck{Category: "PAYMENT_MODE", Status: "UNCERTAIN"}
+	raw, err := json.Marshal(report)
+	require.NoError(t, err)
+	calls := 0
+	_, _, err = callFactCheckWithResponseRetry(t.Context(), r.CriticalFacts, func(raw string) (factCheckResult, error) {
+		return parseFundingFactCheckResponse(raw, r.CriticalFacts)
+	}, func(context.Context) (*genai.GenerateContentResponse, error) {
+		calls++
+		return factCheckResponse(string(raw)), nil
+	})
+	require.ErrorIs(t, err, errFactCheckReview)
+	require.Equal(t, 1, calls)
+}
+
+func TestFundingDeferralIsPositive(t *testing.T) {
+	for _, excerpt := range []string{
+		"Le versement est subordonné à la signature de la convention.",
+		"Les modalités financières ne seront pas définies par une convention.",
+		"Les modalités de paiement seront appliquées dès la signature de la convention.",
+	} {
+		require.False(t, explicitDeferral.MatchString(excerpt))
+	}
+	require.True(t, explicitDeferral.MatchString("Les modalités de versement seront fixées par un avenant."))
 }

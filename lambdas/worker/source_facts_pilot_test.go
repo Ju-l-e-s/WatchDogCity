@@ -255,6 +255,13 @@ func TestPilotSourceFactsOffline(t *testing.T) {
 			require.NoError(t, acceptFactCheck(good, result.CriticalFacts))
 			require.NoError(t, projectBudgetNote(&result))
 			targets := financialTargets(&result)
+			if prefix == "D07" {
+				for _, field := range []string{"summary", "analysis_data.decision", "critical_facts[0].label"} {
+					require.Equal(t, "SCOPE", targets[field].Mode)
+					good.Financial = append(good.Financial, financialCheck{Field: field, Status: "SUPPORTED",
+						Evidence: []shared.PDFPassage{decision.Evidence}})
+				}
+			}
 			if target, ok := targets["budget_note"]; ok {
 				require.Equal(t, "FINANCE", target.Mode)
 				source := facts["D23-plafond"].Evidence[0]

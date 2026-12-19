@@ -297,12 +297,16 @@ def main():
 
         vote_html = ""
         if vote.get('has_vote'):
+            def counter(key):
+                value = vote.get(key)
+                return value if type(value) is int else "Non renseigné"
+
             vote_html = f"""
             <h3>Résultat du vote</h3>
             <ul>
-                <li><strong>Pour:</strong> {vote.get('pour', 'N/A')}</li>
-                <li><strong>Contre:</strong> {vote.get('contre', 'N/A')}</li>
-                <li><strong>Abstention:</strong> {vote.get('abstention', 'N/A')}</li>
+                <li><strong>Pour:</strong> {counter('pour')}</li>
+                <li><strong>Contre:</strong> {counter('contre')}</li>
+                <li><strong>Abstention:</strong> {counter('abstention')}</li>
             </ul>
             """
 
@@ -328,7 +332,7 @@ def main():
             <h3>Impacts</h3>
             <p>{html.escape(analysis.get('impacts') or 'Non précisés')}</p>
             
-            {f'<h3>Points de controverse</h3><p>{html.escape(analysis["points_debattus"])}</p>' if analysis.get('points_debattus') and analysis['points_debattus'].strip().lower() not in ('néant', 'null') else ''}
+            {f'<h3>Points débattus</h3><p>{html.escape(analysis["points_debattus"])}</p>' if analysis.get('points_debattus') and analysis['points_debattus'].strip().lower() not in ('néant', 'null') else ''}
             
             {vote_html}
             {render_essential_facts(d)}

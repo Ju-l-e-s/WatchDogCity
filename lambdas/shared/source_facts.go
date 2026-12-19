@@ -173,7 +173,7 @@ func (s *SourceFacts) MultipleAmounts() bool {
 	}
 	count := 0
 	for _, f := range s.Facts {
-		if f.Kind == "FINANCE" && f.Audience != "EXTRACTION" && f.Money != nil && f.Money.Cents != nil && *f.Money.Cents != 0 && (f.Money.Role == "MONTANT" || f.Money.Role == "TOTAL") {
+		if f.Kind == "FINANCE" && f.Audience != "EXTRACTION" && f.Money != nil && f.Money.Cents != nil && *f.Money.Cents != 0 && (f.Money.Role == "MONTANT" || f.Money.Role == "TOTAL" || f.Money.Role == "PLAFOND") {
 			count++
 		}
 	}

@@ -284,3 +284,108 @@ func TestSeparateAmountsPreserveEvidence(t *testing.T) {
 		require.JSONEq(t, string(before), string(after))
 	}
 }
+
+// Synthetic regression for the December incident, distinct from the November pilot.
+func TestAuthorizationAndCountProjection(t *testing.T) {
+	const count = "501 agents employés par la collectivité au 31 décembre 2025"
+	limits := []string{"Hors AP, dans la limite de 2 401 164 €", "Sur AP, dans la limite de 4 188 833 €"}
+	r := sectionCandidate(1)
+	r.Title = "Autorisations avant le budget"
+	r.Summary = "Le conseil autorise des dépenses anticipées dans deux limites distinctes en 2027."
+	r.AnalysisData.Impacts = new("Néant")
+	pdf := syntheticTextPDF(r.Summary + " " + strings.Join(limits, ". ") + ". " + count)
+	r.BudgetImpact, r.BudgetType, r.BudgetBreakdown, r.BudgetNote = 0, "AUCUN", nil, ""
+	r.CriticalFacts = reviewCandidate().CriticalFacts
+	r.CriticalFacts[0].Label, r.CriticalFacts[0].Evidence.Excerpt = r.Summary, r.Summary
+	r.BudgetChanges = []shared.BudgetChange{
+		{Scope: "AUTRE", Direction: "HAUSSE", Label: "Hors AP", Amount: 2401164, Period: "2027"},
+		{Scope: "AP", Direction: "HAUSSE", Label: "Sur AP", Amount: 4188833, Period: "2027"},
+	}
+	wire, err := json.Marshal(r)
+	require.NoError(t, err)
+	bad, err := validatePDFExtraction(t.Context(), factCheckResponse(string(wire)), pdf)
+	require.NoError(t, err)
+	// Form alone passes. Fail before even constructing a verifier client.
+	calls := mockFavorableReview(t, bad)
+	require.ErrorContains(t, verifyFactsWithGemini(t.Context(), "fixture", pdf, bad), "budget_changes")
+	require.Zero(t, *calls)
+	require.False(t, bad.SourceFacts.Reviewed())
+
+	for i, c := range r.BudgetChanges {
+		r.CriticalFacts = append(r.CriticalFacts, shared.SourceFact{ID: c.Scope, Kind: "FINANCE", Audience: "BRIEF", Status: "AUTORISE", Label: c.Label,
+			Money:    &shared.SourceMoney{Role: "PLAFOND", Category: c.Scope, Period: c.Period, Cents: new(c.Amount * 100)},
+			Evidence: shared.PDFPassage{Page: 1, Excerpt: limits[i]}})
+	}
+	require.Error(t, shared.ValidateChangeEvidence(r.BudgetChanges[1:], r.CriticalFacts))
+	r.BudgetChanges = nil
+	r.CriticalFacts = append(r.CriticalFacts, shared.SourceFact{ID: "agents", Kind: "OTHER", Audience: "SITE", Status: "CONSTATE",
+		Label:    "Nombre total d’agents employés par la collectivité au 31 décembre 2025",
+		Evidence: shared.PDFPassage{Page: 1, Excerpt: count}})
+	wire, err = json.Marshal(r)
+	require.NoError(t, err)
+	got, err := validatePDFExtraction(t.Context(), factCheckResponse(string(wire)), pdf)
+	require.NoError(t, err)
+	require.Empty(t, got.BudgetChanges)
+	require.Contains(t, got.CriticalFacts[1].Text(), "2 401 164 € au maximum")
+	require.Contains(t, got.CriticalFacts[2].Text(), "4 188 833 € au maximum")
+	require.Contains(t, got.CriticalFacts[3].Text(), "2025 : 501")
+	payload, err := got.FactCheckPayload()
+	require.NoError(t, err)
+	require.Contains(t, string(payload), "2025 : 501")
+	require.False(t, got.SourceFacts.Reviewed())
+	page, err := fundingPageText(t.Context(), pdf, 1)
+	require.NoError(t, err)
+	for _, f := range got.CriticalFacts {
+		require.Contains(t, page, f.Evidence.Excerpt)
+	}
+	calls = mockFavorableReview(t, got)
+	require.NoError(t, verifyFactsWithGemini(t.Context(), "fixture", pdf, got))
+	require.Equal(t, 1, *calls)
+	require.True(t, got.SourceFacts.MultipleAmounts())
+	require.Equal(t, digest(payload), got.SourceFacts.ReviewedPayloadSHA256)
+	for _, wrong := range []string{"501 agents employés par la collectivité au 31 décembre 2024", "501 agents dont 10 stagiaires", "500 à 501 agents employés par la collectivité au 31 décembre 2025"} {
+		r.CriticalFacts[3].Evidence.Excerpt = wrong
+		projectCounts(r.CriticalFacts)
+		require.NotContains(t, r.CriticalFacts[3].Text(), "501")
+	}
+}
+
+func TestAPCPChangeEvidence(t *testing.T) {
+	doc := findPilotDocument(t, "D10")
+	r, err := parseGeminiResponse(replayNativeResponses(t)[doc.ID+"/A"])
+	require.NoError(t, err)
+	require.Error(t, shared.ValidateChangeEvidence(r.BudgetChanges, r.CriticalFacts))
+	// Annotated control: copy the full reviewed referent rather than the
+	// shorter independently written labels in the old extraction.
+	for i, id := range []string{"fact-ap-prevert-revision", "fact-cp-prevert-adjustment", "fact-cp-complexe-sportif-adjustment"} {
+		r.BudgetChanges[i].Label = factInReplay(t, r.CriticalFacts, id).Label
+	}
+	requireAPCPReference(t, r)
+	require.NoError(t, shared.ValidateChangeEvidence(r.BudgetChanges, r.CriticalFacts))
+	for name, mutate := range map[string]func(*shared.BudgetChange){
+		"scope":     func(c *shared.BudgetChange) { c.Scope = "AP" },
+		"direction": func(c *shared.BudgetChange) { c.Direction = "HAUSSE" },
+		"period":    func(c *shared.BudgetChange) { c.Period = "2027" },
+		"project":   func(c *shared.BudgetChange) { c.Label = r.BudgetChanges[2].Label },
+		"amount":    func(c *shared.BudgetChange) { c.Amount++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := r.BudgetChanges[1]
+			mutate(&c)
+			require.Error(t, shared.ValidateChangeEvidence([]shared.BudgetChange{c}, r.CriticalFacts))
+		})
+	}
+	require.Error(t, shared.ValidateChangeEvidence(append(r.BudgetChanges, r.BudgetChanges[0]), r.CriticalFacts))
+	c := r.BudgetChanges[1]
+	c.Direction = "HAUSSE"
+	f := factInReplay(t, r.CriticalFacts, "fact-cp-prevert-adjustment")
+	f.Money.Cents = new(c.Amount * 100)
+	f.Label, c.Label = "Projet", "Projet"
+	f.Evidence = shared.PDFPassage{Page: 2, Excerpt: "Les crédits sont en hausse de 200 000 €."}
+	check := func() error { return shared.ValidateChangeEvidence([]shared.BudgetChange{c}, []shared.SourceFact{f}) }
+	require.NoError(t, check())
+	for _, excerpt := range []string{"Dans la limite de 200 000 €", "Pas de hausse de 200 000 €", "plus de 200 000 €", "Hausse de 0200 000 €", "Hausse de 1200 000 €", "Baisse de 200 000 €", "Hausse de 200 000,50 €"} {
+		f.Evidence.Excerpt = excerpt
+		require.Error(t, check(), excerpt)
+	}
+}

@@ -37,16 +37,32 @@ func financialChecksSchema() *genai.Schema {
 	}}
 }
 
-// These cues only request a review. The model examines the meaning in context.
+// These cues select fields for review. A claim of execution also needs a public fact.
 var transferSignal = regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}])(?:perçu|encaissé|reçu|payé|versé|réglé)(?:e?s)?($|[^\p{L}\p{N}])`)
 var monetarySignal = regexp.MustCompile(`(?i)[0-9][0-9\p{Zs},.]*\s*(?:€|(?:millions?\s+d['’])?euros?\b)`)
 var grantCalculationSignal = regexp.MustCompile(`(?i)\bforfait(?:s|aire|aires)?\b`)
+var requestStage = regexp.MustCompile(`(?i)\b(?:demandes?|dossiers?|requêtes?)\b[^.!?;]{0,80}\b(?:transmis|déposé|envoyé|accepté)e?s?(?:\P{L}|$)`)
+var projectStage = regexp.MustCompile(`(?i)\b(?:engage|lance|démarre) (?:sa|son|la|le|les|un|une|des|ces|ce|ses) [^.!?;]{0,40}\b(?:travaux|démolition|construction|reconstruction|chantier)\b`)
+var scopeSignal = regexp.MustCompile(`(?i)\bexonér(?:ation|é|ée|er|e)s?(?:\P{L}|$)|\b(?:la ville|la commune|le conseil)\b[^.!?;]{0,40}\b(?:verse|paie|encaisse)\b|\bsous réserve de|\btransfert (?:des? |du )?[^.!?;]{0,60}\bcontrats?\b`)
+
+const scopeInstructions = ` Pour SCOPE, confronte chaque proposition aux articles votés. Cite les passages prouvant l'action exacte, son stade, sa période, ses bénéficiaires, seuils et exceptions, ainsi que tout montant. Une intention, une autorisation ou une demande ne prouve ni transmission ni exécution. Une période de recrutement ne fixe pas l'ouverture au public. Une finalité ne définit pas les bénéficiaires. Toute extension dans une phrase, même corrigée ailleurs, exige UNSUPPORTED et un constat sur le champ.`
+
+func checkInstructions(targets map[string]financialTarget) string {
+	for _, target := range targets {
+		if target.Mode == "SCOPE" {
+			return financialCheckInstructions + scopeInstructions
+		}
+	}
+	return financialCheckInstructions
+}
 
 func financialTargets(r *GeminiResult) map[string]financialTarget {
 	targets := make(map[string]financialTarget)
 	add := func(path, mode string, value any) { targets[path] = financialTarget{Mode: mode, Value: value} }
 	signal := func(path, text string) {
 		switch {
+		case scopeSignal.MatchString(text) || requestStage.MatchString(text) || projectStage.MatchString(text) || dateRange.MatchString(dateText(text)):
+			add(path, "SCOPE", text)
 		case monetarySignal.MatchString(text):
 			add(path, "FINANCE", text)
 		case transferSignal.MatchString(text):
@@ -185,7 +201,7 @@ func completePDFReview(ctx context.Context, report factCheckResult, facts []shar
 	}
 	schema := &genai.Schema{Type: genai.TypeObject, Required: []string{"financial_checks"},
 		Properties: map[string]*genai.Schema{"financial_checks": financialChecksSchema()}}
-	raw, err := check(ctx, "Vérifie uniquement ces affirmations contre le PDF. "+financialCheckInstructions+"\n"+string(payload), schema)
+	raw, err := check(ctx, "Vérifie uniquement ces affirmations contre le PDF. "+checkInstructions(pending)+"\n"+string(payload), schema)
 	if err != nil {
 		return err
 	}
@@ -307,4 +323,36 @@ func sameOmissionPassage(actual, reported shared.PDFPassage) bool {
 		return strings.ToLower(strings.Join(strings.Fields(s), " "))
 	}
 	return validPassage(actual) && actual.Page == reported.Page && normalize(actual.Excerpt) == normalize(reported.Excerpt)
+}
+
+// A vote authorising a request or a study is not evidence that the request
+// was filed or that the work has begun. Ambiguous wording still goes to the
+// scope check. A positive claim also requires a public execution fact.
+var qualifiedStage = regexp.MustCompile(`(?i)\b(?:pas|non|jamais|sera|seront|serait|doit|doivent|devra|pourra|pourrait|si|avant|sous réserve|souhaite|prévoit|autorise)\b|\bn['’]`)
+
+func checkExecutionStage(r *GeminiResult, targets map[string]financialTarget) error {
+	for field, target := range targets {
+		if target.Mode != "SCOPE" {
+			continue
+		}
+		text, ok := target.Value.(string)
+		if !ok {
+			return fmt.Errorf("%w: invalid scope target %s", errFactCheckReview, field)
+		}
+		for _, action := range []*regexp.Regexp{requestStage, projectStage} {
+			for _, sentence := range strings.FieldsFunc(text, func(c rune) bool { return strings.ContainsRune(".!?;", c) }) {
+				if !action.MatchString(sentence) || qualifiedStage.MatchString(sentence) {
+					continue
+				}
+				if !slices.ContainsFunc(r.CriticalFacts, func(f shared.SourceFact) bool {
+					return f.Kind == "EXECUTION" && f.Audience != "EXTRACTION" &&
+						(f.Status == "REALISE" || f.Status == "CONSTATE" || (action == projectStage && f.Status == "ENGAGE")) &&
+						action.MatchString(f.Evidence.Excerpt) && !qualifiedStage.MatchString(f.Evidence.Excerpt)
+				}) {
+					return fmt.Errorf("%w: execution claim lacks a corresponding public fact in %s", errFactCheckReview, field)
+				}
+			}
+		}
+	}
+	return nil
 }

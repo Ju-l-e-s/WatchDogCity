@@ -297,11 +297,14 @@ func computeColdNewsletterStats(cold []ColdDeliberation) coldNewsletterStats {
 	oppositionCount := 0
 	abstentionCount := 0
 	maxOpposition := 0
-	hasRecordedVote := false
+	hasRecordedVote, incomplete := false, false
 
 	for _, d := range cold {
 		if !d.HasVote {
 			continue
+		}
+		if d.Pour == nil || *d.Pour <= 0 || d.Contre == nil || d.Abstention == nil {
+			incomplete = true
 		}
 		contre := 0
 		if d.Contre != nil {
@@ -336,6 +339,9 @@ func computeColdNewsletterStats(cold []ColdDeliberation) coldNewsletterStats {
 		} else {
 			s.climatColor = "#B45309" // Amber 700
 		}
+	} else if hasRecordedVote && incomplete {
+		s.voteClimat = "VOTES INCOMPLETS"
+		s.climatColor = "#6B7280"
 	} else if hasRecordedVote {
 		s.voteClimat = "VOTES UNANIMES"
 		s.climatColor = "#059669" // Emerald 600
@@ -357,7 +363,9 @@ func computeColdNewsletterStats(cold []ColdDeliberation) coldNewsletterStats {
 			parts = append(parts, fmt.Sprintf("jusqu'à %d voix contre", maxOpposition))
 		}
 	} else {
-		if hasRecordedVote {
+		if hasRecordedVote && incomplete {
+			parts = append(parts, "Décomptes incomplets")
+		} else if hasRecordedVote {
 			parts = append(parts, "Aucun vote non unanime renseigné")
 		} else {
 			parts = append(parts, "Résultats des votes non renseignés")
@@ -566,21 +574,15 @@ func buildColdNewsletterPrompt(
 
 	sb.WriteString("\nDÉLIBÉRATIONS AVEC DES VOIX CONTRE OU DES ABSTENTIONS ET UN DÉSACCORD DOCUMENTÉ (A METTRE DANS tensions[]) :\n")
 	for _, d := range tensions {
-		contre := 0
-		if d.Contre != nil {
-			contre = *d.Contre
+		count := func(n *int) string {
+			if n == nil {
+				return "inconnu"
+			}
+			return fmt.Sprint(*n)
 		}
-		abst := 0
-		if d.Abstention != nil {
-			abst = *d.Abstention
-		}
-		pour := 0
-		if d.Pour != nil {
-			pour = *d.Pour
-		}
-		fmt.Fprintf(&sb, "- ID: %s\n  Titre: %s\n  Tag: %s | Budget: %s | Note financière: %s | Variations AP/CP: %s | Vote: %d/%d/%d (pour/contre/abst)\n  Décision votée: %s\n  Résumé: %s\n  Impact: %s\n\n",
+		fmt.Fprintf(&sb, "- ID: %s\n  Titre: %s\n  Tag: %s | Budget: %s | Note financière: %s | Variations AP/CP: %s | Vote: %s/%s/%s (pour/contre/abst)\n  Décision votée: %s\n  Résumé: %s\n  Impact: %s\n\n",
 			d.ID, d.Title, d.TopicTag, d.budgetDisplay(), d.BudgetNote, formatBudgetChangesFR(d.BudgetChanges),
-			pour, contre, abst, d.Decision, d.Summary, d.Impacts)
+			count(d.Pour), count(d.Contre), count(d.Abstention), d.Decision, d.Summary, d.Impacts)
 		writeNewsletterSourceFacts(&sb, d)
 	}
 	if len(tensions) == 0 {

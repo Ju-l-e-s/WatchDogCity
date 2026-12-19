@@ -99,19 +99,7 @@ func (s *pdfSession) repairRounding(ctx context.Context, r *GeminiResult, origin
 	if s == nil || !errors.Is(original, errUnmatchedBudget) || len(r.BudgetChanges) != 0 {
 		return original
 	}
-	var amount *shared.SourceMoney
-	for _, f := range r.CriticalFacts {
-		if f.Kind == "DISCREPANCY" || f.Status == "INCERTAIN" {
-			return original
-		}
-		if f.Money == nil {
-			continue
-		}
-		if amount != nil || variationLabel.MatchString(f.Label) || f.Audience == "EXTRACTION" {
-			return original
-		}
-		amount = f.Money
-	}
+	amount := roundingPrincipal(r)
 	if amount == nil || *amount.Cents/100 != r.BudgetImpact || *amount.Cents%100 < 50 {
 		return original
 	}
@@ -131,4 +119,51 @@ func (s *pdfSession) repairRounding(ctx context.Context, r *GeminiResult, origin
 		return err
 	}
 	return s.save(ctx)
+}
+
+// Called only after validateCriticalFacts has verified every total_of link,
+// the exact sum, category, stage, basis and period. If there are multiple
+// amounts, require one exhaustive partition and a bijection with the public
+// breakdown. Never infer a total from rounded rows.
+func roundingPrincipal(r *GeminiResult) *shared.SourceMoney {
+	var principal *shared.SourceMoney
+	parts := make(map[string]int64)
+	for _, f := range r.CriticalFacts {
+		if f.Kind == "DISCREPANCY" || f.Status == "INCERTAIN" {
+			return nil
+		}
+		m := f.Money
+		if m == nil {
+			continue
+		}
+		if f.Audience == "EXTRACTION" || variationLabel.MatchString(f.Label) || *m.Cents <= 0 {
+			return nil
+		}
+		if m.Role == "COMPOSANTE" {
+			if _, duplicate := parts[f.Label]; duplicate {
+				return nil
+			}
+			parts[f.Label] = (*m.Cents + 50) / 100
+		} else if principal == nil {
+			principal = m
+		} else {
+			return nil
+		}
+	}
+	if principal == nil || len(parts) != len(principal.TotalOf) {
+		return nil
+	}
+	if len(parts) == 0 {
+		return principal
+	}
+	if len(parts) != len(r.BudgetBreakdown) || strings.TrimSpace(principal.Period) == "" {
+		return nil
+	}
+	for _, row := range r.BudgetBreakdown {
+		if value, ok := parts[row.Label]; !ok || value != row.Amount {
+			return nil
+		}
+		delete(parts, row.Label)
+	}
+	return principal
 }

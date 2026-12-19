@@ -41,16 +41,28 @@ func sectionCandidate(page int) *GeminiResult {
 
 // One page with a WinAnsi text stream. Exercise the same reader as production.
 func sectionPDF() []byte {
+	return syntheticTextPDF("Le conseil approuve la décision. " + changeText + " " + annualText)
+}
+
+func syntheticTextPDF(text string) []byte {
 	var encoded []byte
-	for _, r := range "Le conseil approuve la décision. " + changeText + " " + annualText {
+	for _, r := range text {
 		if r == '€' {
 			r = 0x80
 		}
 		encoded = append(encoded, byte(r))
 	}
-	stream := fmt.Sprintf("BT /F1 10 Tf <%x> Tj ET", encoded)
+	var lines []string
+	for _, line := range strings.Split(string(encoded), "\n") {
+		lines = append(lines, fmt.Sprintf("<%x> Tj T*", line))
+	}
+	stream := "BT /F1 10 Tf 14 TL 12 174 Td " + strings.Join(lines, " ") + " ET"
+	width := "2000"
+	if len(lines) > 1 {
+		width = "600"
+	}
 	objects := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 2000 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + width + " 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
 		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream),
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"}
 	pdf := "%PDF-1.4\n"
@@ -95,23 +107,9 @@ func checkSections(t *testing.T, original *GeminiResult, pdf []byte, changePage 
 	short, err := parseFactCheckResponse(factCheckFixtureResponse(original.CriticalFacts))
 	require.NoError(t, err)
 	require.Error(t, acceptFactCheck(short, r.CriticalFacts))
-	t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://fixture.invalid")
-	saved := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = saved })
-	calls := 0
-	http.DefaultTransport = workerMigrationTransport(func(req *http.Request) (*http.Response, error) {
-		require.Equal(t, "fixture.invalid", req.URL.Host)
-		calls++
-		body, err := io.ReadAll(req.Body)
-		require.NoError(t, err)
-		for _, f := range r.CriticalFacts[3:] {
-			require.Contains(t, string(body), f.ID)
-		}
-		report := fundingFixtureResponse(t, r.CriticalFacts, false, []fundingCoverageCheck{})
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, report)))}, nil
-	})
+	calls := mockFavorableReview(t, r)
 	require.NoError(t, verifyFactsWithGemini(t.Context(), "fixture-key", pdf, r))
-	require.Equal(t, 1, calls)
+	require.Equal(t, 1, *calls)
 	require.True(t, r.SourceFacts.Reviewed())
 	r.FactCheckModel, r.FactCheckedAt = "fixture", "2026-01-01T10:00:00Z"
 	db := newConcurrentMock(1)
@@ -175,4 +173,24 @@ func TestSectionChangesDoNotBecomePrincipal(t *testing.T) {
 	require.False(t, explainedBySeparateAmounts(r))
 	r.BudgetImpact = 910277 + 51289
 	require.False(t, explainedBySeparateAmounts(r))
+}
+
+func mockFavorableReview(t *testing.T, r *GeminiResult) *int {
+	t.Helper()
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://fixture.invalid")
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved })
+	calls := 0
+	http.DefaultTransport = workerMigrationTransport(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, "fixture.invalid", req.URL.Host)
+		calls++
+		body, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		for _, f := range r.CriticalFacts {
+			require.Contains(t, string(body), f.ID)
+		}
+		report := fundingFixtureResponse(t, r.CriticalFacts, false, []fundingCoverageCheck{})
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, report)))}, nil
+	})
+	return &calls
 }

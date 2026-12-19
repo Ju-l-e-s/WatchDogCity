@@ -528,13 +528,12 @@ function render() {
         // Their amounts cannot be combined into a meaningful council total.
         const allDelibs = allCouncils.find(c => c.id === council.id)?.deliberations || council.deliberations || [];
         // Calculate vote climate from every deliberation in the council.
-        const votedDelibs = allDelibs.filter(d => d.vote && (d.vote.has_vote || d.vote.pour != null || d.vote.contre != null));
-        const unanimousDelibs = votedDelibs.filter(d => (d.vote.contre || 0) === 0 && (d.vote.abstention || 0) === 0);
-        const abstentionDelibs = votedDelibs.filter(d => (d.vote.contre || 0) === 0 && (d.vote.abstention || 0) > 0);
-        const oppositionDelibs = votedDelibs.filter(d => (d.vote.contre || 0) > 0);
-        
+        const votedDelibs = allDelibs.filter(d => hasVote(d.vote));
+        const unanimousDelibs = votedDelibs.filter(d => unanimousVote(d.vote));
+        const abstentionDelibs = votedDelibs.filter(d => d.vote.abstention > 0);
+        const oppositionDelibs = votedDelibs.filter(d => d.vote.contre > 0);
         const isConsensus = votedDelibs.length > 0 && votedDelibs.length === unanimousDelibs.length;
-        
+        const hasNonUnanimousVote = oppositionDelibs.length > 0 || abstentionDelibs.length > 0;
         const hasVotesFromDelibs = votedDelibs.length > 0;
 
         let analysisHtml = "";
@@ -545,27 +544,27 @@ function render() {
                 if (hasVotesFromDelibs) {
                     const badgeClasses = isConsensus
                         ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        : "bg-rose-50 text-rose-700 border-rose-200";
-                    const iconSvg = isConsensus
+                        : hasNonUnanimousVote ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-slate-50 text-slate-700 border-slate-200";
+                    const iconSvg = !isConsensus && !hasNonUnanimousVote ? "" : isConsensus
                         ? `<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>`
                         : `<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>`;
-                    const labelText = isConsensus ? "CONSENSUS" : "VOTES PARTAGÉS";
+                    const labelText = isConsensus ? "CONSENSUS" : hasNonUnanimousVote ? "VOTES NON UNANIMES" : "DÉCOMPTES INCOMPLETS";
 
                     // Summary stats line
                     let summaryParts = [`<span class="font-bold text-slate-700">${votedDelibs.length}</span> délibération${votedDelibs.length > 1 ? "s" : ""} votée${votedDelibs.length > 1 ? "s" : ""}`];
                     if (unanimousDelibs.length > 0) summaryParts.push(`<span class="font-semibold text-emerald-600">${unanimousDelibs.length} unanime${unanimousDelibs.length > 1 ? "s" : ""}</span>`);
                     if (abstentionDelibs.length > 0) summaryParts.push(`<span class="font-semibold text-amber-500">${abstentionDelibs.length} avec abstention${abstentionDelibs.length > 1 ? "s" : ""}</span>`);
-                    if (oppositionDelibs.length > 0) summaryParts.push(`<span class="font-semibold text-rose-600">${oppositionDelibs.length} avec opposition</span>`);
+                    if (oppositionDelibs.length > 0) summaryParts.push(`<span class="font-semibold text-rose-600">${oppositionDelibs.length} avec voix contre</span>`);
                     const summaryLine = summaryParts.join(' · ');
 
                     // Opposition detail rows
                     let oppositionRows = "";
                     if (oppositionDelibs.length > 0) {
                         const rows = oppositionDelibs.map(d => {
-                            const totalD = (d.vote.pour || 0) + (d.vote.contre || 0) + (d.vote.abstention || 0);
-                            const absText = (d.vote.abstention || 0) > 0 ? ` · <span class="text-amber-500">${d.vote.abstention} abstention${d.vote.abstention > 1 ? "s" : ""}</span>` : "";
+                            const totalD = voteTotal(d.vote);
+                            const absText = d.vote.abstention > 0 ? ` · <span class="text-amber-500">${d.vote.abstention} abstention${d.vote.abstention > 1 ? "s" : ""}</span>` : "";
                             const shortTitle = (d.title || "").length > 100 ? (d.title || "").substring(0, 100) + "…" : (d.title || "");
-                            return `<div class="flex flex-col gap-0.5 py-2 border-t border-slate-100/80 first:border-t-0"><div class="flex items-center gap-2 flex-wrap"><span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${d.topic_tag || "Délibération"}</span><span class="text-[11px] font-bold text-rose-600">${d.vote.contre} contre</span><span class="text-[11px] text-slate-400">sur ${totalD}</span>${absText}</div><p class="text-[11px] text-slate-500 leading-snug">${shortTitle} <button onclick="scrollToAndOpenDelib('${d.id}')" class="text-brand-600 hover:text-brand-700 hover:underline font-semibold ml-1 cursor-pointer">voir la délibération →</button></p></div>`;
+                            return `<div class="flex flex-col gap-0.5 py-2 border-t border-slate-100/80 first:border-t-0"><div class="flex items-center gap-2 flex-wrap"><span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${d.topic_tag || "Délibération"}</span><span class="text-[11px] font-bold text-rose-600">${d.vote.contre} contre</span><span class="text-[11px] text-slate-400">${totalD ? 'sur ' + totalD : ''}</span>${absText}</div><p class="text-[11px] text-slate-500 leading-snug">${shortTitle} <button onclick="scrollToAndOpenDelib('${d.id}')" class="text-brand-600 hover:text-brand-700 hover:underline font-semibold ml-1 cursor-pointer">voir la délibération →</button></p></div>`;
                         }).join("");
                         oppositionRows = `<div class="mt-3 pt-1">${rows}</div>`;
                     }
@@ -614,12 +613,25 @@ function render() {
     }
 }
 
+function hasVote(vote) {
+    return vote && (vote.has_vote || vote.pour != null || vote.contre != null || vote.abstention != null);
+}
+
+function voteTotal(vote) {
+    if (!vote || ![vote.pour, vote.contre, vote.abstention].every(n => Number.isInteger(n) && n >= 0)) return null;
+    return vote.pour + vote.contre + vote.abstention;
+}
+
+function unanimousVote(vote) {
+    return voteTotal(vote) > 0 && vote.contre === 0 && vote.abstention === 0;
+}
+
 function renderDeliberationRow(e) {
     const t = `delib-${Math.random().toString(36).substr(2, 9)}`, 
-          n = e.vote && (e.vote.has_vote || null != e.vote.pour || null != e.vote.contre || null != e.vote.abstention), 
-          s = n ? (e.vote.pour || 0) + (e.vote.contre || 0) + (e.vote.abstention || 0) : 0, 
-          a = n && s > 0 ? e.vote.pour / s * 100 : 0, 
-          r = n && s > 0 && 0 === (e.vote.contre || 0) && 0 === (e.vote.abstention || 0), 
+          n = hasVote(e.vote),
+          s = voteTotal(e.vote),
+          a = s > 0 ? e.vote.pour / s * 100 : 0,
+          r = unanimousVote(e.vote),
           o = highlightText(smartCapitalize(e.title), searchQuery, e.acronyms), 
           l = highlightText(e.summary, searchQuery, e.acronyms), 
           i = highlightText(e.topic_tag || "Délibération", searchQuery);
@@ -631,7 +643,7 @@ function renderDeliberationRow(e) {
         const scope = change.scope === 'AP' ? 'Enveloppe autorisée pour engager le projet sur plusieurs années (AP)' :
             change.scope === 'CP' ? `Paiements prévus en ${period} (CP)` : 'Montant budgétaire';
         const label = change.label ? ` — ${escapeHTML(change.label)}` : '';
-        return `<p class="text-xs text-slate-700">${scope}${label} : ${direction} de <strong>${formatBudget(change.amount)} €</strong></p>`;
+        return `<p class="text-xs text-slate-700">${scope}${label} : ${direction} de <strong>${formatBudget(change.amount)}</strong></p>`;
     }).join('');
 
     // Badge budgétaire pour Option C
@@ -706,7 +718,7 @@ function renderDeliberationRow(e) {
         const otherSections = [
             { label: "Contexte", content: e.analysis_data.contexte }, 
             { label: "Décision prise", content: e.analysis_data.decision }, 
-            { label: "Points de controverse", content: e.analysis_data.points_debattus }
+            { label: "Points débattus", content: e.analysis_data.points_debattus }
         ].filter(s => s.content && "null" !== s.content).map(t => `<div class="mb-6 last:mb-0"><p class="text-[11px] font-semibold text-brand-600 uppercase tracking-widest mb-1.5">${escapeHTML(t.label)}</p><p class="text-[15px] text-slate-500 leading-relaxed">${highlightText(t.content, searchQuery, e.acronyms)}</p></div>`).join("");
 
         const sections = otherSections + impactsHtml;
@@ -727,7 +739,7 @@ function renderDeliberationRow(e) {
                 
                 <div class="flex-1 min-w-0">
                     <div class="flex flex-wrap items-center gap-2 mb-2">
-                        <span class="w-1.5 h-1.5 rounded-full ${a > 50 || r ? "bg-emerald-400" : n ? "bg-amber-400" : "bg-slate-300"} shrink-0"></span>
+                        <span class="w-1.5 h-1.5 rounded-full ${a > 50 || r ? "bg-emerald-400" : s > 0 ? "bg-amber-400" : "bg-slate-300"} shrink-0"></span>
                         <span class="text-[11px] font-medium text-slate-600 uppercase tracking-widest">${i}</span>
                         ${budgetBadge}
                         ${r ? '<span class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">Unanime</span>' : ""}
@@ -783,7 +795,12 @@ function renderEssentialFacts(deliberation) {
     return `<details${deliberation.multiple_amounts ? ' open' : ''} class="mb-6 text-sm text-slate-700"><summary class="cursor-pointer font-semibold">Faits essentiels et sources</summary><ul class="mt-3 space-y-2">${items.join("")}</ul></details>`;
 }
 
-function renderVoteBar(e, t, n, s) { if (null == t) return `<div class="flex justify-between text-[11px] font-light text-slate-300 tracking-wide"><span>${e}</span><span>—</span></div>`; return `<div><div class="flex justify-between text-[11px] font-medium mb-1"><span class="text-slate-600">${e}</span><span class="text-slate-600 font-semibold">${t}</span></div><div class="h-1.5 bg-slate-100 rounded-full overflow-hidden"><div class="${s} h-full rounded-full transition-all duration-500" style="width:${n > 0 ? t / n * 100 : 0}%"></div></div></div>` }
+function renderVoteBar(label, count, total, color) {
+    const bar = total > 0
+        ? `<div class="h-1.5 bg-slate-100 rounded-full overflow-hidden"><div class="${color} h-full rounded-full transition-all duration-500" style="width:${count / total * 100}%"></div></div>`
+        : "";
+    return `<div><div class="flex justify-between text-[11px] font-medium mb-1"><span class="text-slate-600">${label}</span><span class="text-slate-600 font-semibold">${count ?? "Non renseigné"}</span></div>${bar}</div>`;
+}
 function toggleDelib(e) { const t = document.getElementById(`content-${e}`), n = document.getElementById(`icon-${e}`), s = document.getElementById(`btn-${e}`); if (!t || !n || !s) return; const a = t.classList.contains("is-open"); t.classList.toggle("is-open"), n.classList.toggle("rotate-180"), s.setAttribute("aria-expanded", a ? "false" : "true"); if (!a) { const r = s.closest('[data-delib-id]'); if (r) { const d = r.getAttribute('data-delib-id'); let g = 'unknown'; s.querySelectorAll('span').forEach(x => { if (x.className.includes('tracking-widest') && x.className.includes('uppercase')) g = x.textContent.trim() }); phCapture('deliberation_expanded', {deliberation_id: d, topic_tag: g}) } } }
 function scrollToAndOpenDelib(delibId) {
     history.replaceState(null, '', '#delib-' + delibId);

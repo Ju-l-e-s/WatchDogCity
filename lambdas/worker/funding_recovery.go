@@ -14,10 +14,51 @@ import (
 
 // Accept a positive documentary deferral for a future instrument. Other
 // declarations of absence remain unresolved in this first version.
-var explicitDeferral = regexp.MustCompile(`(?i)modalités[^.;:]{0,110}(seront|à définir|fixées ultérieurement)[^.;:]{0,100}(convention|avenant)`)
+var explicitDeferral = regexp.MustCompile(`(?i)modalités (?:financières |de (?:versement|paiement) )?(?:qui )?(?:seront (?:définies|fixées|précisées)|à définir)(?: ultérieurement)? (?:dans le cadre d'|dans |par )(?:une? |la |l')(?:convention|avenant)\b`)
 
 func canonicalQuote(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, "’", "'")), " ")
+}
+
+var singleGrantAward = regexp.MustCompile(`(?i)\barticle (?:[0-9]+(?:er)?|premier) *: (?:d')?attribuer une subvention(?: [\p{L}-]+){0,3} de ([0-9]+(?: [0-9]{3})*(?:,[0-9]{2})?) ?€`)
+var grantSignature = regexp.MustCompile(`(?i)\bversement de cette subvention (?:est|sera) subordonné à la signature (?:préalable )?d'une convention\b`)
+
+// Propose only a missing link, never a new amount or condition. The full
+// candidate including this link must still pass every funding check.
+func linkGrantSignature(ctx context.Context, pdf []byte, r *GeminiResult) {
+	var award, condition *shared.SourceFact
+	for i := range r.CriticalFacts {
+		f := &r.CriticalFacts[i]
+		if f.Money != nil {
+			if award != nil || f.Money.Category != "SUBVENTION" || f.Money.Role != "MONTANT" || f.Status != "ADOPTE" {
+				return
+			}
+			award = f
+		}
+		if f.Kind == "CONDITION" && f.FinancialFactID == "" && f.Status == "CONDITIONNEL" && grantSignature.MatchString(canonicalQuote(f.Evidence.Excerpt)) {
+			if condition != nil {
+				return
+			}
+			condition = f
+		}
+	}
+	if award == nil || condition == nil || award.Audience == "EXTRACTION" || condition.Audience == "EXTRACTION" || award.Evidence.Page != condition.Evidence.Page ||
+		award.Evidence.Cell != "" || condition.Evidence.Cell != "" || len(r.BudgetBreakdown) != 0 {
+		return
+	}
+	page, err := fundingPageText(ctx, pdf, award.Evidence.Page)
+	if err != nil || !strings.Contains(page, canonicalQuote(award.Evidence.Excerpt)) ||
+		!strings.Contains(page, canonicalQuote(condition.Evidence.Excerpt)) {
+		return
+	}
+	awards := singleGrantAward.FindAllStringSubmatch(page, 2)
+	if len(awards) != 1 || len(grantSignature.FindAllString(page, 2)) != 1 {
+		return
+	}
+	cents, err := printedCents(awards[0][1])
+	if err == nil && cents > 0 && cents == *award.Money.Cents {
+		condition.FinancialFactID = award.ID
+	}
 }
 
 // The evidence anchor reads only the cited physical pages. Images, form
@@ -156,13 +197,16 @@ func finishFundingReview(ctx context.Context, original []byte, result *GeminiRes
 			return hold("condition has no matching grant")
 		}
 		duplicate := false
-		for _, fact := range candidate.CriticalFacts {
+		for i, fact := range candidate.CriticalFacts {
 			if fact.Kind != "CONDITION" {
 				continue
 			}
 			if sameOmissionPassage(fact.Evidence, *f.Evidence) || canonicalQuote(fact.Label) == canonicalQuote(f.Claim) {
 				if fact.FinancialFactID != f.FinancialFactID || canonicalQuote(fact.Label) != canonicalQuote(f.Claim) {
 					return hold("overlapping or conflicting condition")
+				}
+				if i < len(result.CriticalFacts) {
+					return hold("reported omission already present")
 				}
 				duplicate = true
 			}
@@ -185,8 +229,13 @@ func finishFundingReview(ctx context.Context, original []byte, result *GeminiRes
 		return err
 	}
 	packet := *result.SourceFacts
-	packet.ProofStatus = shared.ProofModelReviewed
-	packet.ReviewedPayloadSHA256 = digest(payload)
+	if len(candidate.CriticalFacts) == len(result.CriticalFacts) {
+		packet.ProofStatus = shared.ProofModelReviewed
+		packet.ReviewedPayloadSHA256 = digest(payload)
+	} else {
+		packet.ProofStatus = shared.ProofStructural
+		packet.ReviewedPayloadSHA256 = ""
+	}
 	packet.Facts = candidate.CriticalFacts
 	candidate.SourceFacts = &packet
 	*result = candidate

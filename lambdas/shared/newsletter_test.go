@@ -28,7 +28,9 @@ func TestColdNewsletterStatsDistinguishAbstentionsAndMissingVotes(t *testing.T) 
 		want string
 	}{
 		{"abstentions", []ColdDeliberation{{HasVote: true, Pour: intPtr(26), Abstention: intPtr(9)}}, "VOTES NON UNANIMES"},
-		{"unanimity", []ColdDeliberation{{HasVote: true, Pour: intPtr(35), Contre: intPtr(0)}}, "VOTES UNANIMES"},
+		{"unanimity", []ColdDeliberation{{HasVote: true, Pour: intPtr(35), Contre: intPtr(0), Abstention: intPtr(0)}}, "VOTES UNANIMES"},
+		{"missing abstentions", []ColdDeliberation{{HasVote: true, Pour: intPtr(35), Contre: intPtr(0)}}, "VOTES INCOMPLETS"},
+		{"mixed", []ColdDeliberation{{HasVote: true, Pour: intPtr(35), Contre: intPtr(0), Abstention: intPtr(0)}, {HasVote: true}}, "VOTES INCOMPLETS"},
 		{"missing", []ColdDeliberation{{HasVote: true}}, "VOTES NON RENSEIGNÉS"},
 	}
 	for _, tc := range cases {

@@ -1604,11 +1604,14 @@ func TestPrivateReviewCannotStartQCOrNewsletter(t *testing.T) {
 }
 
 // Synthetic stored row with the same flattened vote and nested proof as the Worker.
-func reviewedRow(t *testing.T, id string) map[string]ddbtypes.AttributeValue {
+func reviewedRow(t *testing.T, id string, changes ...shared.BudgetChange) map[string]ddbtypes.AttributeValue {
 	t.Helper()
 	d := okDelibRec(id)
 	d.CouncilID = "council-1"
 	d.PDFURL = "https://example.com/" + id
+	if len(changes) > 0 {
+		d.BudgetChanges, d.BudgetType, d.BudgetImpact, d.BudgetNote = changes, "AUCUN", 0, ""
+	}
 	d.SourceFacts = &shared.SourceFacts{Version: shared.SourceFactsVersion, ProofStatus: shared.ProofModelReviewed, PDFSHA256: strings.Repeat("a", 64), Facts: []shared.SourceFact{{ID: "f", Kind: "DECISION", Label: "Projet approuvé"}}}
 	var r shared.PDFResult
 	if err := attributevalue.UnmarshalMap(marshalDelib(d), &r); err != nil {
@@ -1673,6 +1676,17 @@ func TestSiteProgressAndIsolation(t *testing.T) {
 	check(2, false)
 	if _, ok := c.Site.Files["c.pdf"]; ok {
 		t.Fatal("unreviewed mutation approved")
+	}
+	// Even a matching fingerprint and a favorable review cannot turn
+	// an authorization into an unsupported rise (December regression).
+	rows[2] = reviewedRow(t, "c.pdf", shared.BudgetChange{Scope: "AP", Direction: "HAUSSE", Label: "Projet", Amount: 4188833, Period: "2027"})
+	var unsupported deliberationRec
+	if err := attributevalue.UnmarshalMap(rows[2], &unsupported); err != nil || reviewedFingerprint(rows[2], unsupported) == "" {
+		t.Fatal("fixture must pass the fingerprint check")
+	}
+	check(2, false)
+	if _, ok := c.Site.Files["c.pdf"]; ok {
+		t.Fatal("unsupported increase approved")
 	}
 	rows[2] = reviewedRow(t, "c.pdf")
 	check(3, true)

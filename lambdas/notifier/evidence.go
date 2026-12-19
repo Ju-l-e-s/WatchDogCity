@@ -42,7 +42,7 @@ func (c *councilRec) verified() (NewsletterParams, error) {
 	return p, nil
 }
 
-func (d *notifierDeps) publicRead(ctx context.Context, address string, max int64) ([]byte, error) {
+func (d *notifierDeps) publicBody(ctx context.Context, address string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -52,15 +52,49 @@ func (d *notifierDeps) publicRead(ctx context.Context, address string, max int64
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		resp.Body.Close()
 		return nil, fmt.Errorf("public check HTTP %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	return resp.Body, nil
+}
+
+func (d *notifierDeps) publicRead(ctx context.Context, address string, max int64) ([]byte, error) {
+	body, err := d.publicBody(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	raw, err := io.ReadAll(io.LimitReader(body, max+1))
 	if err != nil || len(raw) == 0 || int64(len(raw)) > max {
 		return nil, errors.New("unreadable public resource")
 	}
 	return raw, nil
+}
+
+// Match the Worker's downloadPDF limits while hashing the full response in a stream.
+func (d *notifierDeps) checkPDF(ctx context.Context, address, expected string) error {
+	body, err := d.publicBody(ctx, address)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	hash := sha256.New()
+	reader := io.TeeReader(http.MaxBytesReader(nil, body, 50<<20), hash)
+	head, err := io.ReadAll(io.LimitReader(reader, 128))
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(head, []byte("%PDF-")) {
+		return errMismatch
+	}
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", hash.Sum(nil)) != expected {
+		return errMismatch
+	}
+	return nil
 }
 
 func (d *notifierDeps) checkSite(ctx context.Context, c *councilRec) error {
@@ -148,7 +182,7 @@ func (d *notifierDeps) checkSources(ctx context.Context, c *councilRec) error {
 		links := s.Find("a.telecharger-item__link")
 		href, _ := links.Attr("href")
 		id := path.Base(href)
-		if title == "" || links.Length() != 1 || !municipal(href) || c.Site.Files[id] == "" || urls[id] != "" {
+		if title == "" || links.Length() != 1 || !municipal(href) || !strings.HasSuffix(strings.ToLower(id), ".pdf") || c.Site.Files[id] == "" || urls[id] != "" {
 			invalid = true
 			return
 		}
@@ -161,7 +195,9 @@ func (d *notifierDeps) checkSources(ctx context.Context, c *councilRec) error {
 		}
 		urls[id] = href
 	})
-	if invalid || len(urls) != c.Total || len(numbers) != c.Total {
+	// Motions and other approved PDFs need not carry a D-number.
+	// The complete approved manifest and each exact URL remain mandatory.
+	if invalid || len(urls) != c.Total {
 		return errMismatch
 	}
 	for _, id := range c.Manifest {
@@ -177,12 +213,8 @@ func (d *notifierDeps) checkSources(ctx context.Context, c *councilRec) error {
 		if attributevalue.UnmarshalMap(row.Item, &stored) != nil || stored.Council != c.CouncilID || stored.URL != urls[id] || !stored.Facts.Reviewed() || shared.SiteFingerprint(row.Item) != c.Site.Files[id] {
 			return errMismatch
 		}
-		pdf, err := d.publicRead(ctx, stored.URL, 32<<20)
-		if err != nil {
+		if err := d.checkPDF(ctx, stored.URL, stored.Facts.PDFSHA256); err != nil {
 			return err
-		}
-		if !bytes.HasPrefix(pdf, []byte("%PDF-")) || fmt.Sprintf("%x", sha256.Sum256(pdf)) != stored.Facts.PDFSHA256 {
-			return errMismatch
 		}
 	}
 	return nil

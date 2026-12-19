@@ -343,6 +343,7 @@ func TestSitePublicationIsBoundToApprovedRows(t *testing.T) {
 	data := build()
 	require.Len(t, data.Councils, 1)
 	out := data.Councils[0]
+	require.Equal(t, site.Revision(), out.Revision)
 	require.True(t, out.Partial)
 	require.Equal(t, 1, out.Available)
 	require.Equal(t, 2, out.Expected)

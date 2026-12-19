@@ -10,6 +10,7 @@ from aws_cdk import (
     aws_lambda as lambda_,
     aws_lambda_event_sources as lambda_events,
     aws_events as events,
+    aws_scheduler as scheduler,
     aws_events_targets as targets,
     aws_apigateway as apigw,
     aws_iam as iam,
@@ -358,28 +359,58 @@ class WatchdogStack(Stack):
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             removal_policy=RemovalPolicy.RETAIN,
         )
-        # Attach this policy only to the operator role used by the local release command.
+        # Retained outside the website and DynamoDB restore boundary. A
+        # policy version is also the enrollment epoch, even after reactivation.
+        ledger = s3.Bucket(
+            self, "NewsletterLedger", versioned=True, enforce_ssl=True,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED, removal_policy=RemovalPolicy.RETAIN,
+        )
+        markers = [ledger.arn_for_objects(prefix) for prefix in ("sessions/*", "campaigns/*")]
+        ledger.add_to_resource_policy(iam.PolicyStatement(
+            effect=iam.Effect.DENY, principals=[iam.AnyPrincipal()],
+            actions=["s3:DeleteObject", "s3:DeleteObjectVersion"],
+            resources=[ledger.arn_for_objects("*")],
+        ))
+        ledger.add_to_resource_policy(iam.PolicyStatement(
+            effect=iam.Effect.DENY, principals=[iam.AnyPrincipal()],
+            actions=["s3:PutObject"], resources=markers,
+            conditions={"Null": {"s3:if-none-match": "true"}},
+        ))
+        policy_object = ledger.arn_for_objects("control/policy.json")
+        physical_tables = [t.table_arn for t in (councils_table, deliberations_table, newsletter_releases)]
+        transaction_only = {"StringEquals": {"dynamodb:EnclosingOperation": "TransactWriteItems"}}
+
+        # Keep the existing managed policy. Standalone PutItem from older
+        # release binaries must no longer grant a production reservation.
         release_operator_policy = iam.ManagedPolicy(
             self, "NewsletterReleaseOperatorPolicy",
             statements=[
-                iam.PolicyStatement(
-                    actions=["dynamodb:GetItem", "dynamodb:PutItem"],
-                    resources=[newsletter_releases.table_arn],
-                ),
-                iam.PolicyStatement(
-                    actions=["dynamodb:GetItem"],
-                    resources=[councils_table.table_arn],
-                ),
-                iam.PolicyStatement(
-                    actions=["dynamodb:UpdateItem"],
-                    resources=[councils_table.table_arn],
-                    conditions={
-                        "ForAllValues:StringEquals": {
-                            "dynamodb:Attributes": ["council_id", "newsletter_pending_at", "newsletter_sent_at"],
-                        },
-                        "Null": {"dynamodb:Attributes": "false"},
-                    },
-                ),
+                iam.PolicyStatement(actions=["dynamodb:GetItem", "dynamodb:DescribeTable"],
+                                    resources=physical_tables),
+                iam.PolicyStatement(actions=["dynamodb:PutItem"], resources=[newsletter_releases.table_arn],
+                                    conditions=transaction_only),
+                iam.PolicyStatement(actions=["dynamodb:PutItem"], resources=[councils_table.table_arn],
+                                    conditions={**transaction_only, "ForAllValues:StringLike": {
+                                        "dynamodb:LeadingKeys": ["metadata#newsletter#begles#*"]}}),
+                iam.PolicyStatement(actions=["dynamodb:UpdateItem"], resources=[councils_table.table_arn],
+                                    conditions={**transaction_only, "ForAllValues:StringEquals": {
+                                        "dynamodb:Attributes": [
+                                            "council_id", "qc_status", "category", "date", "qc_completeness_version",
+                                            "site_approval", "expected_pdf_ids", "total_pdfs", "processed_pdfs",
+                                            "newsletter_params_json", "newsletter_proof", "newsletter_campaign_id",
+                                            "newsletter_reserved", "newsletter_pending_at", "newsletter_sent_at",
+                                            "pdf_review_held", "pdf_reviews_pending", "site_publish_pending",
+                                            "qc_publish_pending", "newsletter_draft_only", "newsletter_state",
+                                            "newsletter_done", "pending_ids", "newsletter_session", "newsletter_checks_ok",
+                                        ]}, "Null": {"dynamodb:Attributes": "false"}}),
+                iam.PolicyStatement(actions=["dynamodb:UpdateItem"], resources=[councils_table.table_arn],
+                                    conditions={"ForAllValues:StringEquals": {"dynamodb:Attributes": [
+                                        "council_id", "newsletter_state", "newsletter_reserved",
+                                        "newsletter_sent_at", "newsletter_campaign_id",
+                                    ]}, "Null": {"dynamodb:Attributes": "false"}}),
+                iam.PolicyStatement(actions=["s3:GetObject"], resources=[policy_object]),
+                iam.PolicyStatement(actions=["s3:PutObject"], resources=markers),
             ],
         )
 
@@ -406,6 +437,54 @@ class WatchdogStack(Stack):
         # for idempotence (prevents duplicate sends on retry / re-aggregation).
         councils_table.grant(notifier, "dynamodb:GetItem", "dynamodb:UpdateItem")
         newsletter_releases.grant(notifier, "dynamodb:GetItem")
+        # Two independent Lambda entry points share a Go artifact. The
+        # scheduler cannot supply a council, a recipient or an authorization.
+        dispatcher = lambda_.Function(
+            self, "NewsletterDispatcher", runtime=lambda_.Runtime.PROVIDED_AL2023,
+            architecture=lambda_.Architecture.ARM_64, handler="bootstrap",
+            code=lambda_.Code.from_asset("../dist/notifier.zip"),
+            memory_size=256, timeout=Duration.minutes(5),
+            log_retention=logs.RetentionDays.TWO_WEEKS, dead_letter_queue=notifier_dlq,
+            environment={
+                **council_data_env, "BREVO_API_KEY": mail_api_key,
+                "SENDER_EMAIL": sender_email, "BREVO_LIST_ID": brevo_list_id,
+                "NEWSLETTER_ROLE": "dispatcher",
+                # Separate deployment decision required before any AUTO activation.
+                "NEWSLETTER_AUTO_ENABLED": "false",
+            },
+        )
+        for fn in (orchestrator, notifier, dispatcher):
+            fn.add_environment("NEWSLETTER_LEDGER_BUCKET", ledger.bucket_name)
+            fn.add_environment("NEWSLETTER_RELEASES_TABLE", newsletter_releases.table_name)
+            fn.add_environment("DELIBERATIONS_TABLE", deliberations_table.table_name)
+            fn.add_to_role_policy(iam.PolicyStatement(
+                actions=["dynamodb:DescribeTable"], resources=physical_tables))
+            fn.add_to_role_policy(iam.PolicyStatement(actions=["s3:GetObject"], resources=[policy_object]))
+            # GetObject can distinguish missing policy (MANUAL) from access denied.
+            fn.add_to_role_policy(iam.PolicyStatement(actions=["s3:ListBucket"], resources=[ledger.bucket_arn]))
+        for fn in (orchestrator, dispatcher):
+            fn.add_environment("NEWSLETTER_TOPIC", notifier_dlq_alarm_topic.topic_arn)
+            notifier_dlq_alarm_topic.grant_publish(fn)
+        councils_table.grant(dispatcher, "dynamodb:GetItem", "dynamodb:UpdateItem")
+        deliberations_table.grant(dispatcher, "dynamodb:GetItem")
+        dispatcher.add_to_role_policy(iam.PolicyStatement(
+            actions=["dynamodb:PutItem"], resources=[newsletter_releases.table_arn, councils_table.table_arn],
+            conditions=transaction_only))
+        dispatcher.add_to_role_policy(iam.PolicyStatement(actions=["s3:PutObject"], resources=markers))
+        schedule_role = iam.Role(self, "NewsletterClockRole",
+                                 assumed_by=iam.ServicePrincipal("scheduler.amazonaws.com"))
+        dispatcher.grant_invoke(schedule_role)
+        notifier_dlq.grant_send_messages(schedule_role)
+        scheduler.CfnSchedule(
+            self, "NewsletterClock", schedule_expression="rate(6 hours)",
+            flexible_time_window={"mode": "OFF"},
+            target=scheduler.CfnSchedule.TargetProperty(
+                arn=dispatcher.function_arn, role_arn=schedule_role.role_arn, input="{}",
+                dead_letter_config={"arn": notifier_dlq.queue_arn},
+                retry_policy={"maximum_retry_attempts": 2, "maximum_event_age_in_seconds": 3600},
+            ),
+        )
+        CfnOutput(self, "NewsletterLedgerBucket", value=ledger.bucket_name)
         # Wire validator → notifier now that notifier is defined.
         notifier.grant_invoke(validator)
         validator.add_environment("NOTIFIER_FUNCTION_NAME", notifier.function_name)
@@ -575,6 +654,7 @@ class WatchdogStack(Stack):
                     orchestrator.metric_errors(label="Orchestrator"),
                     worker.metric_errors(label="Worker"),
                     publisher.metric_errors(label="Publisher"),
+                    dispatcher.metric_errors(label="Dispatcher"),
                 ],
                 width=12
             ),

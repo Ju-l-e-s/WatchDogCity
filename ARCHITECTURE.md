@@ -45,7 +45,7 @@ Validator Lambda (Go, ARM64) — Validation documentaire et éditoriale
             ├─ Relit la newsletter avec Gemini 3.8 Flash, puis enregistre les paramètres validés et le statut APPROVED.
             └─ Invoque le Notifier de manière asynchrone.
 
-Pour rééditer une newsletter d'un conseil déjà approuvé et encore non envoyé, l'événement manuel `{"council_id":"…","refresh_newsletter":true}` relance les contrôles QC et la génération Gemini depuis les délibérations stockées. Il remplace seulement `newsletter_params_json` si le conseil est toujours `APPROVED` et sans `newsletter_sent_at` ; il ne déclenche ni publication ni envoi. Le Notifier exige `fact_check_version` dans les paramètres validés, puis actualise le sujet, les paramètres et la liste du brouillon Brevo existant avant le nouvel essai. Un échec de cette actualisation bloque l'envoi.
+Pour rééditer une newsletter d'un conseil déjà approuvé et encore non envoyé, l'événement manuel `{"council_id":"…","refresh_newsletter":true}` relance les contrôles QC et la génération Gemini depuis les délibérations stockées. Il remplace les paramètres et leur preuve seulement si le conseil reste `APPROVED`, sans verrou, réservation ni envoi. Il ne déclenche ni publication ni envoi. Le Notifier exige `fact_check_version` dans les paramètres validés, puis actualise le sujet, les paramètres et la liste du brouillon Brevo existant avant le nouvel essai. Un échec de cette actualisation bloque l'envoi.
 
 Le Worker vérifie l’extraction contre le PDF avant d’enregistrer la fiche définitive. Les candidats et rapports temporaires restent privés. Le Validator vérifie les identifiants source de chaque rubrique de newsletter, les montants, les votes et l'introduction, puis fait relire le texte final par Gemini à partir des champs contrôlés. Une erreur de contenu peut déclencher au plus deux réécritures guidées par les constats ; chaque nouvelle version repasse tous les contrôles. Une réponse absente, invalide ou défavorable suspend la newsletter sans retirer les fiches validées. Les anciens conseils n'ont pas automatiquement cette preuve de relecture PDF ; leur remise à niveau reste un chantier de backfill.
 
@@ -60,15 +60,22 @@ Publisher Lambda (Go, ARM64)
 
 Notifier Lambda (Go, ARM64)
     ├─ Relit les paramètres validés du conseil APPROVED, puis crée le brouillon Brevo pour la liste de production.
-    ├─ Crée une campagne distincte pour la liste test #3 et vérifie ses destinataires avant sendNow.
+    ├─ En mode manuel, crée une campagne distincte pour la liste test #3 et vérifie ses destinataires avant sendNow.
     │  Si BREVO_TEST_EMAIL est configuré, sendTest ajoute un aperçu individuel.
     ├─ Le mode draft_only prépare uniquement le brouillon de production.
     └─ Enregistre l’identifiant du brouillon et réconcilie newsletter_sent_at sur une sentDate confirmée par Brevo.
 
 Commande d’administration release (locale, identité AWS dédiée)
     ├─ Examine le brouillon de production, ses destinataires et la version exacte du contenu.
-    ├─ Après confirmation explicite, écrit une autorisation unique par campagne dans NewsletterReleases.
+    ├─ Après confirmation explicite, utilise les mêmes réservations DynamoDB et S3 que le Dispatcher.
     └─ Envoie ou programme le brouillon existant. Une réponse incertaine exige une réconciliation par ID.
+
+EventBridge Scheduler toutes les six heures → NewsletterDispatcher (Go, ARM64)
+    ├─ Lit les seules séances en attente et réconcilie les réservations indépendamment du mode.
+    ├─ Compare deux observations du manifeste et des octets des PDF à 24 h d’intervalle minimum.
+    ├─ Vérifie la révision publique des fiches et le HTML du brouillon avant toute réservation.
+    ├─ Réserve la séance et la campagne dans DynamoDB puis dans le registre S3 privé.
+    └─ Après réservation, seule l’exécution gagnante peut demander un envoi. AUTO est désactivé dans CDK.
 
 BrevoCampaignWebhook Lambda (Go, ARM64) — créée si WEBHOOK_SECRET est configuré, avec Function URL publique protégée par ce jeton
     ├─ Reçoit les événements marketing email `delivered` de Brevo (camp_id).
@@ -84,6 +91,8 @@ API Gateway (Endpoints publics d'interaction)
 ---
 
 ## 2. Exploitation
+
+Voir les [conditions de diffusion et de reprise](docs/NEWSLETTER_DISPATCH.md).
 
 Les fonctions Go utilisent ARM64 et les tables DynamoDB sont à la demande. Cloudflare et CloudFront servent le site statique. Les formulaires appellent directement API Gateway. La configuration AWS ne garantit aucun filtrage Turnstile ou WAF sur ces requêtes.
 

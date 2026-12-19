@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/watchdog/dispatcher"
 	"github.com/watchdog/shared"
 )
 
@@ -46,6 +47,22 @@ type NotifierEvent struct {
 // ── DynamoDB records (minimal projection) ────────────────────────────────────
 
 type councilRec struct {
+	AlertPending     string `dynamodbav:"newsletter_alert_pending"`
+	ObservedRevision string `dynamodbav:"newsletter_observed_revision"`
+
+	Created        string `dynamodbav:"created_at"`
+	Policy         string `dynamodbav:"newsletter_policy"`
+	Session        string `dynamodbav:"newsletter_session"`
+	Checks         bool   `dynamodbav:"newsletter_checks_ok"`
+	Proof          string `dynamodbav:"newsletter_proof"`
+	State          string `dynamodbav:"newsletter_state"`
+	Reserved       string `dynamodbav:"newsletter_reserved"`
+	Observed       string `dynamodbav:"newsletter_observed"`
+	Done           bool   `dynamodbav:"newsletter_done"`
+	SitePending    bool   `dynamodbav:"site_publish_pending"`
+	PublishPending bool   `dynamodbav:"qc_publish_pending"`
+	Unsafe         bool   `dynamodbav:"-"`
+
 	Site                *shared.SiteApproval `dynamodbav:"site_approval"`
 	Total               int                  `dynamodbav:"total_pdfs"`
 	Processed           int                  `dynamodbav:"processed_pdfs"`
@@ -85,6 +102,10 @@ type httpDoer interface {
 const pendingClaimTTL = 10 * time.Minute
 
 type notifierDeps struct {
+	controls           controls
+	deliberationsTable string
+	autoEnabled        bool
+
 	ddb             councilStore
 	httpClient      httpDoer
 	brevoKey        string
@@ -114,9 +135,6 @@ func (c *councilRec) ready() bool {
 }
 
 func (d *notifierDeps) handle(ctx context.Context, event NotifierEvent) error {
-	if d.brevoListID == 3 && event.TestListID == nil && !event.ReconcileOnly {
-		return errors.New("production draft list must differ from test list 3")
-	}
 	if strings.HasPrefix(event.CouncilID, "metadata#") {
 		log.Printf("notifier skip: council_id represents metadata (%q)", event.CouncilID)
 		return nil
@@ -130,13 +148,32 @@ func (d *notifierDeps) handle(ctx context.Context, event NotifierEvent) error {
 	if event.ScheduledAt != nil {
 		return fmt.Errorf("production scheduling requires the newsletter administration command")
 	}
-	if event.TestListID != nil {
-		return d.handleTest(ctx, event)
-	}
 	if event.ReconcileOnly {
 		return d.reconcileCampaign(ctx, event.CouncilID)
 	}
 
+	if d.brevoListID != 2 && event.TestListID == nil {
+		return errors.New("production requires list 2")
+	}
+	if d.controls != nil {
+		p, e := d.controls.Policy(ctx)
+		if e != nil {
+			return e
+		}
+		if p.Mode == dispatcher.Shadow {
+			// Simulation never creates, edits or sends a Brevo campaign.
+			if event.TestListID != nil {
+				return errors.New("test delivery disabled in SHADOW")
+			}
+			return d.clearShadowDraft(ctx, event.CouncilID)
+		}
+		if p.Mode != dispatcher.Manual && event.TestListID == nil {
+			event.DraftOnly = true
+		}
+	}
+	if event.TestListID != nil {
+		return d.handleTest(ctx, event)
+	}
 	council, err := d.fetchCouncil(ctx, event.CouncilID)
 	if err != nil {
 		return fmt.Errorf("fetch council %s: %w", event.CouncilID, err)
@@ -168,6 +205,9 @@ func (d *notifierDeps) handle(ctx context.Context, event NotifierEvent) error {
 		return fmt.Errorf("council %s newsletter params have not passed the fact check; refresh them with Validator", event.CouncilID)
 	}
 
+	if council.Reserved != "" {
+		return nil
+	}
 	if err := d.claimPending(ctx, event.CouncilID); err != nil {
 		if errors.Is(err, errClaimAlreadyHeld) {
 			log.Printf("newsletter already claimed or in-flight for council %s — skipping", event.CouncilID)
@@ -190,7 +230,7 @@ func (d *notifierDeps) handle(ctx context.Context, event NotifierEvent) error {
 	if !latest.ready() || latest.NewsletterParamsJSON != council.NewsletterParamsJSON {
 		return errors.New("approved newsletter changed while preparing draft; retry with current content")
 	}
-	draftOnly := event.DraftOnly || council.NewsletterDraftOnly || latest.NewsletterDraftOnly
+	draftOnly := latest.Policy != "" || event.DraftOnly || council.NewsletterDraftOnly || latest.NewsletterDraftOnly
 	campaignID, err := d.prepareDraft(ctx, params, event.CouncilID, latest.Date, latest.NewsletterCampaignID, latest.NewsletterDraftRequest, draftOnly)
 	if err != nil {
 		return fmt.Errorf("prepare Brevo draft: %w", err)
@@ -289,7 +329,7 @@ func (d *notifierDeps) claimPending(ctx context.Context, councilID string) error
 		},
 		UpdateExpression: aws.String("SET newsletter_pending_at = :now"),
 		ConditionExpression: aws.String(
-			"attribute_not_exists(newsletter_sent_at) AND " +
+			"attribute_not_exists(newsletter_sent_at) AND attribute_not_exists(newsletter_reserved) AND " +
 				"(attribute_not_exists(newsletter_pending_at) OR newsletter_pending_at < :stale)",
 		),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
@@ -435,6 +475,7 @@ func (d *notifierDeps) fetchCouncil(ctx context.Context, councilID string) (*cou
 	if err := attributevalue.UnmarshalMap(out.Item, &c); err != nil {
 		return nil, err
 	}
+	c.Unsafe = out.Item["pdf_review_held"] != nil || out.Item["pdf_reviews_pending"] != nil
 	return &c, nil
 }
 
@@ -511,13 +552,17 @@ func (d *notifierDeps) updateDraftCampaign(ctx context.Context, campaignID int, 
 	if err := json.Unmarshal(paramsJSON, &paramsMap); err != nil {
 		return fmt.Errorf("convert newsletter params: %w", err)
 	}
-	payload, err := json.Marshal(map[string]interface{}{
+	update := map[string]interface{}{
 		"subject": params.EmailSubject,
 		"params":  paramsMap,
 		"recipients": map[string]interface{}{
 			"listIds": []int{d.brevoListID},
 		},
-	})
+	}
+	if err := d.freezeProduction(update, params); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(update)
 	if err != nil {
 		return err
 	}
@@ -651,6 +696,9 @@ func (d *notifierDeps) createCampaign(ctx context.Context, params *NewsletterPar
 		"params": paramsMap,
 	}
 
+	if err := d.freezeProduction(campaignData, params); err != nil {
+		return 0, err
+	}
 	payload, err := json.Marshal(campaignData)
 	if err != nil {
 		return 0, err
@@ -688,6 +736,17 @@ func (d *notifierDeps) createCampaign(ctx context.Context, params *NewsletterPar
 
 // getCampaignStatus returns the current status of a single campaign.
 type brevoCampaignInfo struct {
+	Params     map[string]json.RawMessage `json:"params"`
+	TemplateID int                        `json:"templateId"`
+	Preview    string                     `json:"previewText"`
+
+	council *councilRec
+
+	AB       bool   `json:"abTesting"`
+	VariantA string `json:"subjectA"`
+	VariantB string `json:"subjectB"`
+	Type     string `json:"type"`
+
 	ID             int             `json:"id"`
 	Subject        string          `json:"subject"`
 	HTML           string          `json:"htmlContent"`
@@ -732,7 +791,7 @@ func (d *notifierDeps) getCampaignInfo(ctx context.Context, campaignID int) (bre
 	body, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode >= 300 {
-		return brevoCampaignInfo{}, fmt.Errorf("brevo get campaign status %d: %s", resp.StatusCode, body)
+		return brevoCampaignInfo{}, fmt.Errorf("brevo get campaign status %d", resp.StatusCode)
 	}
 
 	var result brevoCampaignInfo
@@ -747,7 +806,7 @@ func (d *notifierDeps) sendTestCampaignNow(ctx context.Context, campaignID int) 
 	if err != nil {
 		return err
 	}
-	if info.ID != campaignID || !info.targetsOnly(3) {
+	if info.ID != campaignID || !info.targetsOnly(3) || info.ScheduledAt != "" || info.SendAtBestTime {
 		return fmt.Errorf("campaign %d does not exclusively target test list 3", campaignID)
 	}
 	switch info.Status {

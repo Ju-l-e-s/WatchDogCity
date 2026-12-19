@@ -21,6 +21,7 @@ type CouncilListing struct {
 	Category      string
 	Date          string
 	DateFromTitle bool
+	Unambiguous   bool
 	URL           string
 	Summary       string
 }
@@ -85,6 +86,7 @@ func (sc *Scraper) ScrapeCouncilList(ctx context.Context) ([]CouncilListing, err
 			Category:      normalizeCategory(category, title),
 			Date:          sessionDate,
 			DateFromTitle: dateFromTitle,
+			Unambiguous:   dateFromTitle && title == correctedTitle && sessionDate <= pubDate && strings.Contains(strings.ToLower(title), "conseil municipal"),
 			URL:           url,
 			Summary:       strings.Replace(summary, title, correctedTitle, 1),
 		})

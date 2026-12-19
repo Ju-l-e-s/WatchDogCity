@@ -120,7 +120,7 @@ func runNewsletterTest(args []string) error {
 	if apiKey == "" {
 		return fmt.Errorf("BREVO_API_KEY non défini")
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	campaignID, err := sendTestNewsletter(ctx, client, apiKey, council, modelID, htmlContent, modelLabel, envDefault("SENDER_EMAIL", "newsletter@lobservatoiredebegles.fr"))
 	if err != nil {
 		return err
@@ -250,8 +250,29 @@ func sendTestNewsletter(ctx context.Context, client httpSender, apiKey string, c
 	if err := json.Unmarshal(createBody, &created); err != nil || created.ID < 1 {
 		return 0, fmt.Errorf("réponse Brevo sans identifiant de campagne : %s", createBody)
 	}
-	// This fresh draft has recipients fixed to list #3. Never reuse an existing
-	// public campaign or update the newsletter's production send ledger.
+	// A create response alone is not proof of the target audience. Even
+	// an incorrect returned ID must never let a test send a public campaign.
+	check, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/%d", brevoCampaignsURL, created.ID), nil)
+	if err != nil {
+		return created.ID, err
+	}
+	check.Header.Set("api-key", apiKey)
+	info, err := client.Do(check)
+	if err != nil {
+		return created.ID, err
+	}
+	defer info.Body.Close()
+	var draft struct {
+		ID                        int
+		Name, Status, ScheduledAt string
+		SendAtBestTime            bool
+		Recipients                struct{ Lists, ExclusionLists, Segments, SegmentIDs []int }
+	}
+	if info.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(info.Body, 4<<20)).Decode(&draft) != nil ||
+		draft.ID != created.ID || draft.Name != name || draft.Status != "draft" || draft.ScheduledAt != "" || draft.SendAtBestTime || len(draft.Recipients.Lists) != 1 || draft.Recipients.Lists[0] != testNewsletterListID ||
+		len(draft.Recipients.ExclusionLists)+len(draft.Recipients.Segments)+len(draft.Recipients.SegmentIDs) != 0 {
+		return created.ID, fmt.Errorf("campagne de test #%d non vérifiable sur la liste 3", created.ID)
+	}
 	sendReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/%d/sendNow", brevoCampaignsURL, created.ID), nil)
 	if err != nil {
 		return created.ID, err

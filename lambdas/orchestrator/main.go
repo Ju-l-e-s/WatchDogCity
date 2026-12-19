@@ -23,8 +23,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	awslambda "github.com/aws/aws-sdk-go-v2/service/lambda"
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
+	"github.com/watchdog/dispatcher"
 	"github.com/watchdog/shared"
 )
 
@@ -72,6 +75,7 @@ type scraperAPI interface {
 }
 
 type orchestrator struct {
+	cloud              *dispatcher.Cloud
 	ddb                ddbClient
 	sqs                sqsClientAPI
 	lambda             lambdaClientAPI
@@ -165,6 +169,9 @@ func (o *orchestrator) handle(ctx context.Context, event OrchestratorEvent) (res
 	if !event.DraftOnly {
 		// Reconcile even if the listing fails, after checking known manifests.
 		defer func() { result = errors.Join(result, o.reconcileQC(ctx)) }()
+		if o.cloud != nil {
+			o.checkHeartbeat(ctx)
+		}
 		// 1. Gérer la date du prochain conseil
 		nextDate, err := o.scraper.ScrapeNextCouncilDate(ctx, nextCouncilURL)
 		if err != nil {
@@ -347,6 +354,20 @@ func (o *orchestrator) handle(ctx context.Context, event OrchestratorEvent) (res
 		}
 
 		input := buildCouncilUpdateInput(o.councilsTable, council, expectedIDs, len(processedSet), time.Now().UTC())
+		if o.cloud != nil && !event.DraftOnly && len(existing.Item) == 0 && council.Unambiguous && council.Category == "Conseil municipal" {
+			read, cancel := context.WithTimeout(ctx, 5*time.Second)
+			policy, e := o.cloud.Policy(read)
+			cancel()
+			enroll(input, council, policy, time.Now())
+			if e != nil {
+				log.Print("no automatic enrollment: ", e)
+				alertCtx, stop := context.WithTimeout(ctx, 2*time.Second)
+				if err := o.cloud.Alert(alertCtx, "WatchDogCity — configuration indisponible, séance exclue de la diffusion automatique."); err != nil {
+					log.Print("enrollment alert failed")
+				}
+				stop()
+			}
+		}
 		if event.DraftOnly {
 			input.UpdateExpression = aws.String(*input.UpdateExpression + ", newsletter_draft_only = :draft")
 			input.ConditionExpression = aws.String(*input.ConditionExpression + " AND (attribute_not_exists(council_id) OR newsletter_draft_only = :draft)")
@@ -514,6 +535,7 @@ func init() {
 		log.Fatalf("load aws config: %v", err)
 	}
 	orch = &orchestrator{
+		cloud:              &dispatcher.Cloud{DB: dynamodb.NewFromConfig(cfg), S3: s3.NewFromConfig(cfg), SNS: sns.NewFromConfig(cfg), Topic: os.Getenv("NEWSLETTER_TOPIC"), Bucket: os.Getenv("NEWSLETTER_LEDGER_BUCKET"), Tables: [3]string{os.Getenv("COUNCILS_TABLE"), os.Getenv("DELIBERATIONS_TABLE"), os.Getenv("NEWSLETTER_RELEASES_TABLE")}},
 		ddb:                dynamodb.NewFromConfig(cfg),
 		sqs:                sqs.NewFromConfig(cfg),
 		lambda:             awslambda.NewFromConfig(cfg),
@@ -586,8 +608,8 @@ func (o *orchestrator) withdrawChangedManifest(ctx context.Context, id string, i
 func (o *orchestrator) reconcileQC(ctx context.Context) error {
 	items, err := shared.PaginateScan(ctx, o.ddb, &dynamodb.ScanInput{
 		TableName: aws.String(o.councilsTable), ConsistentRead: aws.Bool(true),
-		ProjectionExpression:     aws.String("council_id, processed_pdfs, total_pdfs, qc_status, pdf_review_held, pdf_reviews_pending, site_publish_pending, site_approval.#seen, site_approval.#state, qc_attempts, qc_validation_until, qc_dispatch_pending, qc_publish_pending, qc_draft_pending, newsletter_campaign_id"),
-		FilterExpression:         aws.String("NOT begins_with(council_id, :meta) AND processed_pdfs > :zero AND (site_publish_pending = :yes OR (attribute_exists(expected_pdf_ids) AND attribute_not_exists(qc_status)) OR qc_status IN (:p, :v) OR qc_dispatch_pending = :yes OR qc_publish_pending = :yes OR qc_draft_pending = :yes)"),
+		ProjectionExpression:     aws.String("council_id, processed_pdfs, total_pdfs, qc_status, pdf_review_held, pdf_reviews_pending, site_publish_pending, site_approval.#seen, site_approval.#state, qc_attempts, qc_validation_until, qc_dispatch_pending, qc_publish_pending, qc_draft_pending, newsletter_campaign_id, newsletter_policy, newsletter_done"),
+		FilterExpression:         aws.String("NOT begins_with(council_id, :meta) AND ((attribute_exists(newsletter_policy) AND attribute_not_exists(newsletter_done)) OR (processed_pdfs > :zero AND (site_publish_pending = :yes OR (attribute_exists(expected_pdf_ids) AND attribute_not_exists(qc_status)) OR qc_status IN (:p, :v) OR qc_dispatch_pending = :yes OR qc_publish_pending = :yes OR qc_draft_pending = :yes)))"),
 		ExpressionAttributeNames: map[string]string{"#seen": "seen", "#state": "status"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":meta": &types.AttributeValueMemberS{Value: "metadata#"}, ":zero": &types.AttributeValueMemberN{Value: "0"}, ":yes": &types.AttributeValueMemberBOOL{Value: true},
@@ -601,6 +623,13 @@ func (o *orchestrator) reconcileQC(ctx context.Context) error {
 		id := item["council_id"].(*types.AttributeValueMemberS).Value
 		if strings.HasPrefix(id, "metadata#") {
 			continue
+		}
+		if item["newsletter_policy"] != nil && item["newsletter_done"] == nil {
+			// Repair a lost registration on the ordinary daily scan, even for zero PDFs.
+			_, e := o.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{TableName: &o.councilsTable, Key: queueKey(), UpdateExpression: aws.String("ADD pending_ids :id"), ExpressionAttributeValues: map[string]types.AttributeValue{":id": &types.AttributeValueMemberSS{Value: []string{id}}}})
+			if e != nil {
+				failures = append(failures, e)
+			}
 		}
 		invoke := func(fn string, site bool) {
 			event := map[string]any{"council_id": id}
@@ -656,4 +685,46 @@ func (o *orchestrator) reconcileQC(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func enroll(in *dynamodb.UpdateItemInput, c CouncilListing, p dispatcher.Policy, now time.Time) {
+	if !c.Unambiguous || c.Category != "Conseil municipal" {
+		return
+	}
+	// Freeze the trusted identity for manual delivery as well. A later
+	// rescan (including a year correction) cannot silently re-key a session.
+	*in.ConditionExpression += " AND attribute_not_exists(council_id)"
+	*in.UpdateExpression += ", newsletter_session = :session"
+	in.ExpressionAttributeValues[":session"] = &types.AttributeValueMemberS{Value: c.Date}
+	if !p.Eligible(c.Date, now, now) {
+		return
+	}
+	*in.UpdateExpression += ", newsletter_policy = :policy"
+	in.ExpressionAttributeValues[":policy"] = &types.AttributeValueMemberS{Value: p.Version}
+}
+
+func queueKey() map[string]types.AttributeValue {
+	return map[string]types.AttributeValue{"council_id": &types.AttributeValueMemberS{Value: dispatcher.Queue}}
+}
+
+func (o *orchestrator) checkHeartbeat(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	r, err := o.ddb.GetItem(ctx, &dynamodb.GetItemInput{TableName: &o.councilsTable, Key: queueKey(), ConsistentRead: aws.Bool(true)})
+	if err != nil {
+		log.Print("dispatcher heartbeat unavailable")
+		return
+	}
+	last, _ := attrInt(r.Item, "heartbeat_at")
+	if time.Now().Unix()-int64(last) < 86400 || r.Item["heartbeat_alert"] != nil {
+		return
+	}
+	if err := o.cloud.Alert(ctx, "WatchDogCity: aucun passage confirmé du Dispatcher en 24 h."); err != nil {
+		log.Print("heartbeat alert failed")
+		return
+	}
+	_, err = o.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{TableName: &o.councilsTable, Key: queueKey(), UpdateExpression: aws.String("SET heartbeat_alert = :yes"), ExpressionAttributeValues: map[string]types.AttributeValue{":yes": &types.AttributeValueMemberBOOL{Value: true}}})
+	if err != nil {
+		log.Print("heartbeat alert state unavailable")
+	}
 }

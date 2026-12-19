@@ -70,8 +70,9 @@ func TestLoadApprovedNewsletterRejectsOtherCategory(t *testing.T) {
 }
 
 type fakeBrevoSender struct {
-	requests []*http.Request
-	payload  map[string]any
+	wrongList bool
+	requests  []*http.Request
+	payload   map[string]any
 }
 
 func (f *fakeBrevoSender) Do(req *http.Request) (*http.Response, error) {
@@ -81,6 +82,14 @@ func (f *fakeBrevoSender) Do(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		return &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader(`{"id":42}`))}, nil
+	}
+	if req.Method == http.MethodGet {
+		list := 3
+		if f.wrongList {
+			list = 2
+		}
+		body, _ := json.Marshal(map[string]any{"name": f.payload["name"], "id": 42, "status": "draft", "recipients": map[string]any{"lists": []int{list}}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 	}
 	return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader(""))}, nil
 }
@@ -92,7 +101,7 @@ func TestSendTestNewsletterOnlyTargetsListThree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != 42 || len(brevo.requests) != 2 {
+	if id != 42 || len(brevo.requests) != 3 {
 		t.Fatalf("expected new campaign 42 and one send, got id %d and %d requests", id, len(brevo.requests))
 	}
 	if !strings.HasPrefix(brevo.payload["name"].(string), "TEST-list-3-") {
@@ -105,8 +114,8 @@ func TestSendTestNewsletterOnlyTargetsListThree(t *testing.T) {
 	if brevo.payload["templateId"] != float64(7) {
 		t.Fatalf("unexpected template: %v", brevo.payload["templateId"])
 	}
-	if brevo.requests[1].URL.Path != "/v3/emailCampaigns/42/sendNow" {
-		t.Fatalf("unexpected send endpoint: %s", brevo.requests[1].URL.Path)
+	if brevo.requests[2].URL.Path != "/v3/emailCampaigns/42/sendNow" {
+		t.Fatalf("unexpected send endpoint: %s", brevo.requests[2].URL.Path)
 	}
 }
 
@@ -136,5 +145,13 @@ func TestLoadNewsletterFixtureRejectsUnapproved(t *testing.T) {
 	}
 	if _, err := loadNewsletterFixture(path); err == nil {
 		t.Fatal("unapproved fixture was accepted")
+	}
+}
+
+func TestLocalSendRejectsProductionID(t *testing.T) {
+	b := &fakeBrevoSender{wrongList: true}
+	_, err := sendTestNewsletter(t.Context(), b, "", &newsletterCouncil{}, 7, "", "test", "sender@example.invalid")
+	if err == nil || len(b.requests) != 2 || b.requests[1].Method != http.MethodGet {
+		t.Fatal("unsafe local test delivery")
 	}
 }

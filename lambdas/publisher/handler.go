@@ -110,9 +110,10 @@ type DataJSON struct {
 }
 
 type CouncilOutput struct {
-	Available     int  `json:"available_pdfs,omitempty"`
-	Expected      int  `json:"expected_pdfs,omitempty"`
-	Partial       bool `json:"partial,omitempty"`
+	Revision      string `json:"revision,omitempty"`
+	Available     int    `json:"available_pdfs,omitempty"`
+	Expected      int    `json:"expected_pdfs,omitempty"`
+	Partial       bool   `json:"partial,omitempty"`
 	site          *shared.SiteApproval
 	validatedAt   string
 	CouncilID     string               `json:"id"`
@@ -243,7 +244,7 @@ func buildDataJSON(ctx context.Context, ddb *dynamodb.Client, councils []Council
 		analysis := CouncilAnalysis{}
 
 		co := CouncilOutput{
-			site: c.Site, validatedAt: c.ValidatedAt,
+			Revision: c.Site.Revision(), site: c.Site, validatedAt: c.ValidatedAt,
 			CouncilID: c.CouncilID,
 			Category:  c.Category,
 			Date:      c.Date,

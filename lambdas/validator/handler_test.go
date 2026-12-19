@@ -1546,14 +1546,17 @@ func TestApprovedDispatchResumesAfterInvokeFailure(t *testing.T) {
 	if err := h.HandleRequest(context.Background(), ev); err == nil || !c.DispatchPending {
 		t.Fatal("failed handoff must remain pending")
 	}
+	if len(client.invokeCalls) != 2 {
+		t.Fatal("publisher failure must not suppress the notifier attempt")
+	}
 	client.invokeFn = nil
 	if err := h.HandleRequest(context.Background(), ev); err != nil {
 		t.Fatal(err)
 	}
-	if c.DispatchPending || len(client.invokeCalls) != 3 {
+	if c.DispatchPending || len(client.invokeCalls) != 4 {
 		t.Fatal("retry should dispatch and clear the pending marker")
 	}
-	if err := h.HandleRequest(context.Background(), ev); err != nil || len(client.invokeCalls) != 3 {
+	if err := h.HandleRequest(context.Background(), ev); err != nil || len(client.invokeCalls) != 4 {
 		t.Fatal("completed handoff replayed", err)
 	}
 }

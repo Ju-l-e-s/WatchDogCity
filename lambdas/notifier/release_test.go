@@ -127,3 +127,47 @@ func TestPrepareDraftDoesNotRecreateAfterAmbiguousCreation(t *testing.T) {
 		t.Fatal("ambiguous draft was recreated or sent")
 	}
 }
+
+// Synthetic copy of the two tracking insertions observed on a Brevo draft.
+func TestBrevoDraftHTML(t *testing.T) {
+	w := scenario(t)
+	ctx := t.Context()
+	r := releaseRequest{CouncilID: w.c.CouncilID, CampaignID: 42, Expires: w.now.Add(time.Minute)}
+	_, originalDigest, err := w.d.releaseSnapshot(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tracking = "utm_source=sendinblue&utm_medium=email&utm_campaign=Newsletter-httpswwwmairie-beglesfrsynthetic-2026-11-20&utm_id=42"
+	sms := `https%3a%2f%2flobservatoiredebegles.fr" style="color: #3B82F6`
+	tracked := strings.Replace(w.original, "sms:?&body=", "sms:?body=", 1)
+	tracked = strings.Replace(tracked, sms, strings.Replace(sms, `"`, "&"+tracking+`"`, 1), 1)
+	tracked = strings.Replace(tracked, `href="`+website+`"`, `href="`+website+"?"+tracking+`"`, 1)
+	tracked = strings.TrimSuffix(tracked, "\n")
+	w.html = tracked
+	_, digest, err := w.d.releaseSnapshot(ctx, r)
+	if err != nil || digest == originalDigest {
+		t.Fatal("expected tracked draft and distinct confirmation", err)
+	}
+	if matchesDraftHTML(tracked, w.original, "Newsletter-other", 42) || matchesDraftHTML(tracked, w.original, "Newsletter-"+w.c.CouncilID+"-"+w.c.Date, 43) {
+		t.Fatal("wrong campaign")
+	}
+	for _, change := range []struct{ old, new string }{
+		{"A &amp; B", "A &amp; C"}, {"?utm_source", "?redirect=evil&utm_source"}, {"utm_id=42", "utm_id=43"},
+		{"utm_medium=email", "utm_medium=email&utm_medium=email"}, {"utm_source=sendinblue", "utm_source=other"},
+		{"utm_campaign=Newsletter", "utm_campaign=Other"}, {"&" + tracking, ""}, {"?" + tracking, ""},
+		{"sms:?body=", "sms:+123?body="}, {"Salut ! Regarde", "Salut ! Visite"},
+		{"https://api.whatsapp.com/", "https://example.invalid/"}, {website + "?", website + ".invalid?"},
+		{"{{ unsubscribe }}", "https://example.invalid/"}, {"</html>", "</html>\n"},
+	} {
+		w.html = strings.Replace(tracked, change.old, change.new, 1)
+		if w.html == tracked {
+			t.Fatal("test did not modify", change.old)
+		}
+		if _, _, err = w.d.releaseSnapshot(ctx, r); err == nil {
+			t.Errorf("accepted change to %q", change.old)
+		}
+	}
+	if w.sends() != 0 || w.writes != 0 {
+		t.Fatal("unexpected side effects")
+	}
+}

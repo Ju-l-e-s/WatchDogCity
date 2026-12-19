@@ -88,7 +88,8 @@ func (d *notifierDeps) releaseSnapshot(ctx context.Context, request releaseReque
 	if d.senderEmail == "" || json.Unmarshal(info.Sender, &sender) != nil || sender.Email != d.senderEmail || sender.Name != senderName ||
 		len(info.Params) > 0 || info.TemplateID != 0 || info.Preview != "" || info.AB || info.VariantA != "" || info.VariantB != "" || info.Type != "classic" ||
 		info.ID != request.CampaignID || info.Status != "draft" || info.ScheduledAt != "" || info.SendAtBestTime || !info.targetsOnly(2) ||
-		info.Subject == "" || info.Subject != params.EmailSubject || info.HTML != html || info.ModifiedAt == "" {
+		info.Subject == "" || info.Subject != params.EmailSubject || info.ModifiedAt == "" ||
+		!matchesDraftHTML(info.HTML, html, "Newsletter-"+council.CouncilID+"-"+council.Date, request.CampaignID) {
 		return brevoCampaignInfo{}, "", fmt.Errorf("%w: unverified Brevo draft, content or recipients", errMismatch)
 	}
 	fingerprint, err := json.Marshal(struct {

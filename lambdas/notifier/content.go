@@ -5,6 +5,8 @@ import (
 	_ "embed"
 	"errors"
 	"html/template"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -32,6 +34,27 @@ func render(p NewsletterParams) (string, error) {
 		return "", errors.New("unsafe dynamic newsletter content")
 	}
 	return strings.Replace(s, "BREVO_UNSUBSCRIBE_URL", "{{ unsubscribe }}", 1), nil
+}
+
+var brevoNamePunctuation = regexp.MustCompile(`[^a-zA-Z0-9-]`)
+
+// Reproduce Brevo's observed serialization from trusted inputs only. Never
+// strip tracking parameters or normalize arbitrary links in the remote HTML.
+func matchesDraftHTML(got, approved, campaignName string, campaignID int) bool {
+	if got == approved {
+		return true
+	}
+	before, sms, ok := strings.Cut(approved, `href="sms:?&body=`)
+	body, after, end := strings.Cut(sms, `"`)
+	const siteLink = `href="` + website + `"`
+	if !ok || !end || strings.Count(after, siteLink) != 1 || !strings.HasSuffix(after, "</html>\n") {
+		return false
+	}
+	tracking := "utm_source=sendinblue&utm_medium=email&utm_campaign=" +
+		brevoNamePunctuation.ReplaceAllString(campaignName, "") + "&utm_id=" + strconv.Itoa(campaignID)
+	after = strings.Replace(after, siteLink, `href="`+website+"?"+tracking+`"`, 1)
+	expected := before + `href="sms:?body=` + body + "&" + tracking + `"` + strings.TrimSuffix(after, "\n")
+	return got == expected
 }
 
 func (d *notifierDeps) freezeProduction(body map[string]any, p *NewsletterParams) error {

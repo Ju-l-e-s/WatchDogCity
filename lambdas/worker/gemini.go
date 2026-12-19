@@ -46,7 +46,6 @@ RÈGLES IMPÉRATIVES DE TRAITEMENT :
 3. DÉCISION ("decision") :
    - Champ OBLIGATOIRE et non vide : indique ce qui a été décidé ou voté, en une phrase factuelle et simple.
    - Dans TOUS les champs, suis les articles votés. Une demande autorisée reste à faire, une proposition sous réserve reste conditionnelle, une recherche de financement ne lance pas les travaux. Ne prête aucun acte déjà accompli sans passage probant. Un coût estimatif de projet sans engagement chiffré voté reste PREVU dans FINANCE, avec 0/AUCUN en l'absence de flux principal.
-   - Rattache chaque date au bon public et à la bonne phase. Distingue préparation, recrutement et ouverture au public. Pour chaque calendrier adopté ou soumis à avis, donne toutes les dates dans un label DATE par public avec son année. Un total ne suffit pas. Pour une exemption, conserve les seuils et exceptions jusque dans le résumé ou renvoie au détail sans généraliser.
    - Pour un acompte, indique ce qui est voté, la référence antérieure et la fraction si elle est donnée. Relie chaque CONDITION (mode, signature, solde, délai) à son montant par financial_fact_id, même pour un seul financement. Reprends le passage exact sans ellipse. Distingue aide sollicitée, prestation et coût net conditionnel.
 
 4. IMPACTS CITOYENS ("impacts") :

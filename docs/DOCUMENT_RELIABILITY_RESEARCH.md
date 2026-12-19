@@ -751,14 +751,14 @@ Tests synthétiques reproductibles sans secret. Vérifications réussies avec `m
 (cd lambdas/worker && go test -count=1 -run 'Test(CalendarCoverageByArticle|SeparatePeriods|ScopeRequiresEvidence|SingleGrantSignatureLink|TieredTariffCoverage|Funding)')
 ```
 
-Le prochain essai utile conserve les deux modèles. Réextraire en priorité D04, N20, D08 et M02. Revoir la portée des exonérations de M10 et vérifier que M04 ne passe pas sans preuve des modalités. Mesurer les champs effectivement rendus, les appels supplémentaires et le coût avant extension. Ne pas répéter les contrôles identiques.
+Plan exécuté en section 18 avec les deux modèles. Réextraire en priorité D04, N20, D08 et M02. Revoir la portée des exonérations de M10 et vérifier que M04 ne passe pas sans preuve des modalités. Mesurer les champs effectivement rendus, les appels supplémentaires et le coût avant extension. Ne pas répéter les contrôles identiques.
 
 ### Procédure finale pour D23
 
-**Préparation uniquement.** Le [script en lecture seule](../scripts/corrections/preview_2026_12_14.py) n’écrit ni dans AWS ni sur le site. L’original a été relu localement, y compris les quatre passages de la page 3. La revue Gemini de la section 16 portait sur la copie expurgée. **Une nouvelle revue Worker sur les octets originaux est indispensable avant toute publication.**
+**Préparation uniquement.** Le [script en lecture seule](../scripts/corrections/preview_2026_12_14.py) n’écrit ni dans AWS ni sur le site. L’original a été relu localement, y compris les quatre passages de la page 3. La revue Gemini de la section 16 portait sur la copie expurgée. **La revue Worker sur les octets originaux a été réalisée en section 18.** La simulation ne vaut pas autorisation de publier.
 
 1. Récupérer l’original auprès de la mairie et un instantané frais du site dans un répertoire privé. Exécuter le contrôle ci-dessous. Arrêter si les empreintes, la séance partielle, les 22 fiches ou le total de 27 diffèrent. Comparer le texte aux pages 2 et 3, y compris les exclusions, la ventilation et le vote détaillés en sections 15 et 16.
-2. Avec les autorisations requises, présenter le candidat intégral à la préparation et à la vérification du Worker sur l’original. Exiger un rapport complet, sans erreur, un nouveau paquet `MODEL_REVIEWED`, la bonne empreinte source et l’empreinte de contenu de la section 16. En cas d’écart, refaire la revue du contenu. Ne réutiliser ni estampille, ni réponse de la copie. Ne pas réinjecter un message de traitement ordinaire pour cette fiche déjà comptée.
+2. Contrôler le résultat privé de la section 18 contre le candidat intégral et l’original. Si le résultat manque, si les octets, la requête ou le contenu diffèrent, refaire la vérification du Worker avec les autorisations requises. Exiger un rapport complet, sans erreur, un nouveau paquet `MODEL_REVIEWED`, la bonne empreinte source et l’empreinte de contenu de la section 16. En cas d’écart, refaire la revue du contenu. Ne réutiliser ni estampille, ni réponse de la copie. Ne pas réinjecter un message de traitement ordinaire pour cette fiche déjà comptée.
 3. **Avant toute écriture**, obtenir l’autorisation d’intervention. Sauvegarder la ligne et l’état du conseil. Vérifier la révision, le manifeste, les compteurs, l’absence d’opération concurrente et l’ancienne approbation. Si le conseil est déjà globalement approuvé, si le site est périmé ou si une publication est en attente, arrêter. Simuler le Validator avec toutes les lignes et contrôler que les 21 autres fiches restent admissibles.
 4. Remplacer uniquement D23 avec une condition transactionnelle sur la ligne et l’état relus. Conserver identifiants, URL, marqueur de comptage et compteurs. Ne pas fabriquer d’approbation. Attendre la visibilité de la nouvelle empreinte dans l’index. Le [Validator en mode site](../lambdas/validator/site.go) avec `site_only=true` demande lui-même la publication après approbation. Son invocation réelle doit donc être couverte par l’autorisation. Exiger `site_approval.status=APPROVED` et la nouvelle empreinte du fichier. Garder la séance partielle, sans newsletter.
 5. Relire le JSON effectivement servi et exécuter le second contrôle. Inspecter le rendu des deux plafonds et le vote. Si le résultat diverge, suspendre toute nouvelle opération et conserver les sauvegardes. Une restauration conditionnelle nécessiterait aussi autorisation, nouvelle validation et publication. Ne jamais modifier directement le JSON.
@@ -769,3 +769,58 @@ python3 scripts/corrections/preview_2026_12_14.py --fixture "$AVANT" --pdf "$ORI
 ```
 
 Le second contrôle est testé sur une projection locale du Publisher. Il accepte un ordre différent, compare le contenu complet de D23, son URL et son empreinte source, et exige les 21 autres fiches inchangées. Onze altérations rejetées, dont modification du vote ou du titre, perte d’un fait, variation réintroduite, doublon, changement d’URL ou de périmètre et PDF expurgé présenté comme original. Aucun test d’écriture réelle.
+
+## 18. Validation ciblée de la PR 23
+
+**20 décembre 2026.** Flash-Lite MINIMAL à 8 192 pour extraire, Flash MEDIUM à 4 096 avec reprise à 8 192 pour vérifier. Aucun changement de modèle. Worker et Validator locaux, stockage et appels Lambda simulés. Mêmes PDF municipaux expurgés qu’en section 15, sauf D23 sur l’original. Seule une requête identique, PDF compris, permet de rejouer une réponse. Une variante par consigne et par acte, sans sélection de la meilleure sortie.
+
+### Exactitude et couverture
+
+Sur D04, N20, D08, M02 et M10, la première passe avec le code de la section 17 produit trois fiches approuvées localement. D04 et N20 sont arrêtées à juste titre avant vérification. D08 distingue l’autorisation de la transmission et précise la réserve dans un point clé. M02 distingue estimation et engagement. M10 exclut à tort la borne de 12 m² malgré un avis favorable de Flash. **Deux fiches sur cinq satisfont les contrôles ciblés.**
+
+La consigne finale place l’inventaire des calendriers, phases et exceptions à la fin de la [description des faits](../lambdas/worker/source_facts.go). Le [contrôle de portée](../lambdas/worker/financial_review.go) demande de tester la valeur exacte à la borne. Deux contrôles locaux complémentaires découlent de la relecture ci-dessous.
+
+| Acte | Résultat de la passe finale et confrontation à l’original |
+|---|---|
+| D04 | Avis favorable et autorisation de prendre les arrêtés. Les 8 et 5 dates de 2027 sont toutes visibles, contre 0/13. |
+| N20 | Recrutement le 7 janvier, collecte le 15, fin commune le 14 février 2026. Les cinq rémunérations et leurs unités sont conservées. |
+| M02 | Demandes de financement autorisées et estimation de 1,5 M€ conservée sans dépense engagée. La fermeture est établie. La reconstruction reste un projet. |
+| D08 | Le dépôt accompli a disparu. Le point clé annonce pourtant le retour à quatre jours sans réserve. Seule la citation précise que l’autorisation académique reste nécessaire. La fiche retient aussi 68 % sans signaler les 67 % de la page 4. Flash accepte. Le nouveau contrôle local arrête la fiche sur la réserve omise. |
+| M10 | Les trois conditions détaillées sont présentes, mais la prose change les bornes et étend l’exonération à de petits affichages. Flash rejette après reprise. Sur le candidat précédent figé, il repère aussi « moins de 12 » au lieu de « au plus 12 ». |
+| D07 et D14 | Deux témoins supplémentaires acceptés. Les 16 prix jeunesse et le repas distinct sont conservés, ainsi que les 7 prix de la grille image. |
+
+**Trois fiches sur cinq** sur le même groupe après contrôle humain des points étudiés, soit un gain net d’une fiche avec deux gains et une régression. **5/7** avec les témoins, 50 faits projetés par le Publisher, cinq votes concordants. Les cinq lignes passent le Validator en mode site sur des manifestes partiels. Le rejeu final arrête D08 avant l’appel déjà payé. La variante antérieure de D08 avec réserve explicite et le témoin N20 à périodes distinctes passent séparément. Ils ne remplacent pas les sorties finales. **Aucun faux rejet identifié** sur ce groupe. Les vérifications portent sur les erreurs ciblées et les prix, sans certification de toute la prose ni estimation du taux en production.
+
+Sur une autre variante de M10, Flash accepte toujours des commerces comme bénéficiaires alors que l’article définit des enseignes. Une attribution explicite d’exonération à un groupe exige donc une condition publique d’exonération. Pour une décision citée sous réserve d’une autorisation ou d’un accord, la dépendance doit rester visible. Ces contrôles repèrent des formulations précises. Une paraphrase peut leur échapper ou entraîner une suspension, et la présence d’une condition ne garantit pas son rattachement. Ils ne détectent pas la divergence 67/68. Sur les 30 candidats historiques relus sur les deux versions des PDF, deux variantes supplémentaires de M10 sont arrêtées. D08 l’était déjà pour un autre motif. Aucun nouvel arrêt sur les quatre témoins de la section 17.
+
+### Les cinq blocages de décembre
+
+**0/5 récupéré.** Une nouvelle extraction par acte avec les consignes de la section 17, puis rejeu de ces mêmes candidats avec les contrôles finaux. Les cinq premières revues tronquent. D20 seul termine à 8 192. Sur les quatre autres reprises, la réflexion consomme environ 96 % du plafond. Aucun verdict factuel ne peut être tiré des fragments.
+
+- D01 distingue les trois montants principaux, mais aucun fait CONDITION ne reprend l’ajustement et les modalités des pages 14 et 15.
+- D19 restitue le total de 435 378,54 € et 16 postes. La condition de signature reste sans lien structuré. Le seul vote global ne décrit pas les non-participations par bénéficiaire.
+- D20 lie bien la signature à l’aide de 1 000 €. Le texte ne justifie toujours pas le renvoi proposé pour le mode et le délai. Sur le contrôle M04, le lien rétabli ne suffit pas non plus. Le rapport après reprise échoue sur la preuve du plafond.
+- D21 et D22 distinguent les premiers versements de 360 000 € et 217 500 € des références de 2026. Ni calendrier contractuel ni exécution ne se déduisent de ces chiffres.
+
+Conserver les suspensions. Pas de troisième tentative ni de relance systématique. Même en éliminant les troncatures, les preuves manquantes subsisteraient. Les cinq dossiers n’ont pas été réextraits après la révision ciblée des dates et exonérations. Les résultats des deux lots ne constituent pas une mesure de bout en bout sur une séance.
+
+### Consommation
+
+| Lot | Générations | MAX_TOKENS | USD au tarif plein |
+|---|---:|---:|---:|
+| Première passe, cinq actes | 8 | 0 | 0,068233 |
+| Cinq blocages | 15 | 9 | 0,294214 |
+| Consigne révisée et deux témoins | 15 | 1 | 0,176232 |
+| Revues à candidats figés, dont M04 | 8 | 1 | 0,123554 |
+| D23 sur original | 1 | 0 | 0,009683 |
+| **Total avant arrondi des lignes** | **47** | **11** | **0,671915** |
+
+17 extractions et 30 vérifications. Métadonnées API, 281 746 tokens d’entrée, 92 156 de réflexion et 53 892 de réponse. Médianes de génération 3,98 s et 19,745 s respectivement, hors précomptage. Sur sept premières troncatures, trois rapports aboutissent après reprise et quatre tronquent encore. Budget réservé avant appel aux tarifs de la section 10. Estimation de 0,649118 USD en tenant compte des 33 773 tokens en cache, sans consultation de la facture. **Au moins 1,108 USD non engagés** sur le plafond de 1,78 USD. Arrêt des essais.
+
+### D23 vérifiée sur l’original
+
+Le PDF téléchargé à nouveau chez la mairie est identique octet par octet à l’original de la section 13.3. Flash termine en 8,77 s à 4 096, avec 16 champs contrôlés, quatre faits confirmés page 3 et aucun constat. Le Worker produit un nouveau paquet `MODEL_REVIEWED` avec les empreintes intégrales du PDF et du contenu attendues. La requête reste identique après les dernières modifications. Le Validator local approuve la ligne sur le manifeste de 27 fichiers, en séance partielle.
+
+Le contrôle en lecture seule sur le JSON public du 18 décembre à 23 h 37 min 48 s UTC et la projection locale confirme les deux plafonds de **2 401 164 € hors AP** et **4 188 833 € sur AP**, aucune hausse, vote **30/9/0**. Les 21 autres fiches restent identiques dans la simulation. Les identifiants de simulation restent privés. Aucune écriture de production. Pour toute intervention ultérieure, reprendre les contrôles de la section 17 et exiger l’approbation du Validator sur les données réelles.
+
+Tests du Worker avec détection des courses, `make test` et `make build` réussis. Aucun PDF, rapport brut ni journal ajouté au dépôt. AUTO reste désactivé.

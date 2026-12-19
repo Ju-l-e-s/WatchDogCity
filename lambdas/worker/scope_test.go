@@ -57,7 +57,7 @@ func TestScopeRequiresEvidence(t *testing.T) {
 		r := &GeminiResult{KeyPoints: []string{claim}, CriticalFacts: []shared.SourceFact{
 			{Kind: "EXECUTION", Audience: "SITE", Label: claim, Status: "AUTORISE", Evidence: shared.PDFPassage{Page: 1, Excerpt: "Autorisation de déposer un dossier"}},
 		}}
-		check := func() error { return checkExecutionStage(r, financialTargets(r)) }
+		check := func() error { return checkScopeFacts(r, financialTargets(r)) }
 		require.ErrorIs(t, check(), errFactCheckReview)
 		r.CriticalFacts[0].Status = "REALISE"
 		require.ErrorIs(t, check(), errFactCheckReview)
@@ -68,7 +68,7 @@ func TestScopeRequiresEvidence(t *testing.T) {
 	}
 	for _, text := range []string{"La demande sera transmise.", "La demande n'a pas été déposée.", "La ville s'engage à financer les travaux."} {
 		r := &GeminiResult{Summary: text}
-		require.NoError(t, checkExecutionStage(r, financialTargets(r)))
+		require.NoError(t, checkScopeFacts(r, financialTargets(r)))
 	}
 }
 
@@ -99,4 +99,35 @@ func TestSingleGrantSignatureLink(t *testing.T) {
 		linkGrantSignature(t.Context(), syntheticTextPDF(text), r)
 		require.Empty(t, r.CriticalFacts[1].FinancialFactID)
 	}
+}
+
+// Synthetic exemption. A policy objective cannot supply an eligibility rule.
+func TestExemptionClaimRequiresPublicCondition(t *testing.T) {
+	r := &GeminiResult{Summary: "Exonérations pour les familles sous condition de ressources."}
+	check := func() error { return checkScopeFacts(r, financialTargets(r)) }
+	require.ErrorIs(t, check(), errFactCheckReview)
+	r.CriticalFacts = []shared.SourceFact{{Kind: "CONDITION", Audience: "SITE", Label: "Inscription avant juin"}}
+	require.ErrorIs(t, check(), errFactCheckReview)
+	r.CriticalFacts[0].Label = "Familles exonérées sous condition de ressources"
+	require.NoError(t, check())
+	r.CriticalFacts[0].Audience = "EXTRACTION"
+	require.ErrorIs(t, check(), errFactCheckReview)
+	r.Summary = "Révision des exonérations pour 2028."
+	require.NoError(t, check())
+}
+
+func TestApprovalMustRemainVisible(t *testing.T) {
+	r := &GeminiResult{Summary: "Ouverture prévue en septembre.", CriticalFacts: []shared.SourceFact{
+		{Kind: "DECISION", Audience: "BRIEF", Label: "Ouverture en septembre", Evidence: shared.PDFPassage{Page: 2, Excerpt: "Ouverture sous réserve de l’autorisation de la préfecture."}},
+		{Kind: "CONDITION", Audience: "EXTRACTION", Label: "Sous réserve de l'autorisation de la préfecture"},
+	}}
+	check := func() error { return checkScopeFacts(r, financialTargets(r)) }
+	require.ErrorIs(t, check(), errFactCheckReview)
+	r.CriticalFacts[1].Audience = "SITE"
+	require.NoError(t, check())
+	r.CriticalFacts = r.CriticalFacts[:1]
+	r.KeyPoints = []string{"Sous réserve de financement."}
+	require.ErrorIs(t, check(), errFactCheckReview)
+	r.KeyPoints = []string{"Ouverture sous réserve de l'accord de la préfecture."}
+	require.NoError(t, check())
 }

@@ -163,7 +163,7 @@ func (s *pdfSession) verify(ctx context.Context, apiKey string, pdfBytes []byte,
 		return fmt.Errorf("%w: corrected payload changed", errFactCheckReview)
 	}
 	targets := financialTargets(result)
-	if err := checkExecutionStage(result, targets); err != nil {
+	if err := checkScopeFacts(result, targets); err != nil {
 		return err
 	}
 	contents, err := fundingFactCheckContents(pdfBytes, payload, targets, result.BudgetNoteBeforeProjection)

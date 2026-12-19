@@ -43,9 +43,9 @@ var monetarySignal = regexp.MustCompile(`(?i)[0-9][0-9\p{Zs},.]*\s*(?:€|(?:mil
 var grantCalculationSignal = regexp.MustCompile(`(?i)\bforfait(?:s|aire|aires)?\b`)
 var requestStage = regexp.MustCompile(`(?i)\b(?:demandes?|dossiers?|requêtes?)\b[^.!?;]{0,80}\b(?:transmis|déposé|envoyé|accepté)e?s?(?:\P{L}|$)`)
 var projectStage = regexp.MustCompile(`(?i)\b(?:engage|lance|démarre) (?:sa|son|la|le|les|un|une|des|ces|ce|ses) [^.!?;]{0,40}\b(?:travaux|démolition|construction|reconstruction|chantier)\b`)
-var scopeSignal = regexp.MustCompile(`(?i)\bexonér(?:ation|é|ée|er|e)s?(?:\P{L}|$)|\b(?:la ville|la commune|le conseil)\b[^.!?;]{0,40}\b(?:verse|paie|encaisse)\b|\bsous réserve de|\btransfert (?:des? |du )?[^.!?;]{0,60}\bcontrats?\b`)
+var scopeSignal = regexp.MustCompile(`(?i)\b(?:la ville|la commune|le conseil)\b[^.!?;]{0,40}\b(?:verse|paie|encaisse)\b|\bsous réserve de|\btransfert (?:des? |du )?[^.!?;]{0,60}\bcontrats?\b`)
 
-const scopeInstructions = ` Pour SCOPE, confronte chaque proposition aux articles votés. Cite les passages prouvant l'action exacte, son stade, sa période, ses bénéficiaires, seuils et exceptions, ainsi que tout montant. Une intention, une autorisation ou une demande ne prouve ni transmission ni exécution. Une période de recrutement ne fixe pas l'ouverture au public. Une finalité ne définit pas les bénéficiaires. Toute extension dans une phrase, même corrigée ailleurs, exige UNSUPPORTED et un constat sur le champ.`
+const scopeInstructions = ` Pour SCOPE, confronte chaque proposition aux articles votés. Cite les passages prouvant l'action exacte, son stade, sa période, ses bénéficiaires, seuils et exceptions, ainsi que tout montant. Une intention, une autorisation ou une demande ne prouve ni transmission ni exécution. Une période de recrutement ne fixe pas l'ouverture au public. Une finalité ne définit pas les bénéficiaires. Pour une exonération, vérifie chaque groupe nommé et teste la valeur exacte du seuil. « Moins de » exclut la borne, « au plus » l'inclut. Soutenir un groupe ne signifie pas l'exonérer. Toute différence de portée, même corrigée ailleurs, exige UNSUPPORTED et un constat sur le champ.`
 
 func checkInstructions(targets map[string]financialTarget) string {
 	for _, target := range targets {
@@ -61,7 +61,7 @@ func financialTargets(r *GeminiResult) map[string]financialTarget {
 	add := func(path, mode string, value any) { targets[path] = financialTarget{Mode: mode, Value: value} }
 	signal := func(path, text string) {
 		switch {
-		case scopeSignal.MatchString(text) || requestStage.MatchString(text) || projectStage.MatchString(text) || dateRange.MatchString(dateText(text)):
+		case exemptionRule.MatchString(text) || scopeSignal.MatchString(text) || requestStage.MatchString(text) || projectStage.MatchString(text) || dateRange.MatchString(dateText(text)):
 			add(path, "SCOPE", text)
 		case monetarySignal.MatchString(text):
 			add(path, "FINANCE", text)
@@ -330,7 +330,30 @@ func sameOmissionPassage(actual, reported shared.PDFPassage) bool {
 // scope check. A positive claim also requires a public execution fact.
 var qualifiedStage = regexp.MustCompile(`(?i)\b(?:pas|non|jamais|sera|seront|serait|doit|doivent|devra|pourra|pourrait|si|avant|sous réserve|souhaite|prévoit|autorise)\b|\bn['’]`)
 
-func checkExecutionStage(r *GeminiResult, targets map[string]financialTarget) error {
+// Only explicit beneficiary claims require a public exemption rule. Its
+// presence does not establish who qualifies. Flash still checks each field.
+var exemptionClaim = regexp.MustCompile(`(?i)\bexonérations? (?:pour (?:les? |la |des |l['’])|(?:en faveur|au bénéfice) (?:des? |du |d['’]))`)
+var exemptionRule = regexp.MustCompile(`(?i)\bexonér(?:ation|é|ée|er|e)s?(?:\P{L}|$)`)
+
+// Evidence excerpts are not the public decision. An explicit dependency on
+// another authority must also survive projection in a field checked by Flash.
+var approvalRequired = regexp.MustCompile(`(?i)\bsous réserve (?:de l['’]|d['’]un(?:e)? )(?:autorisation|accord)\b`)
+var approvalVisible = regexp.MustCompile(`(?i)\b(?:(?:sous réserve|sous condition|conditionné(?:e)?s? à|après|si) [^.!?;]{0,60}\b(?:autorisation|accord|aval|autorise|approuve)|(?:accord|aval|autorisation) (?:préalable|nécessaire|requis|requise))\b`)
+
+func mentionsApproval(r *GeminiResult) bool {
+	visible := func(text string) bool { return approvalVisible.MatchString(canonicalQuote(text)) }
+	return visible(r.Summary) || visible(r.Title) || slices.ContainsFunc(r.KeyPoints, visible) ||
+		(r.AnalysisData.Decision != nil && visible(*r.AnalysisData.Decision)) ||
+		slices.ContainsFunc(r.CriticalFacts, func(f shared.SourceFact) bool { return f.Audience != "EXTRACTION" && visible(f.Label) })
+}
+
+func checkScopeFacts(r *GeminiResult, targets map[string]financialTarget) error {
+	if slices.ContainsFunc(r.CriticalFacts, func(f shared.SourceFact) bool {
+		return f.Kind == "DECISION" && approvalRequired.MatchString(canonicalQuote(f.Evidence.Excerpt))
+	}) && !mentionsApproval(r) {
+		return fmt.Errorf("%w: decision omits required approval", errFactCheckReview)
+	}
+
 	for field, target := range targets {
 		if target.Mode != "SCOPE" {
 			continue
@@ -338,6 +361,11 @@ func checkExecutionStage(r *GeminiResult, targets map[string]financialTarget) er
 		text, ok := target.Value.(string)
 		if !ok {
 			return fmt.Errorf("%w: invalid scope target %s", errFactCheckReview, field)
+		}
+		if exemptionClaim.MatchString(text) && !slices.ContainsFunc(r.CriticalFacts, func(f shared.SourceFact) bool {
+			return f.Kind == "CONDITION" && f.Audience != "EXTRACTION" && exemptionRule.MatchString(f.Label)
+		}) {
+			return fmt.Errorf("%w: exemption claim lacks a public condition in %s", errFactCheckReview, field)
 		}
 		for _, action := range []*regexp.Regexp{requestStage, projectStage} {
 			for _, sentence := range strings.FieldsFunc(text, func(c rune) bool { return strings.ContainsRune(".!?;", c) }) {

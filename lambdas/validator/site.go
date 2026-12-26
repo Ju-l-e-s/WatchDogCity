@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"log"
 	"reflect"
@@ -28,8 +27,12 @@ func reviewedFingerprint(item map[string]types.AttributeValue, d deliberationRec
 	}
 	r.CriticalFacts = d.SourceFacts.Facts
 	r.Vote.HasVote, r.Vote.Pour, r.Vote.Contre, r.Vote.Abstention = d.HasVote, d.VotePour, d.VoteContre, d.VoteAbst
-	payload, err := r.FactCheckPayload()
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(payload)) != d.SourceFacts.ReviewedPayloadSHA256 {
+	if d.SourceFacts.Version == shared.DocumentReviewVersion && (item["is_substantial"] != nil || item["climate_impact"] != nil) {
+		return ""
+	}
+	r.SourceFacts, r.FactCheckModel = d.SourceFacts, d.FactCheckModel
+	hash, err := r.ReviewDigest()
+	if err != nil || hash != d.SourceFacts.ReviewedPayloadSHA256 {
 		return ""
 	}
 	return shared.SiteFingerprint(item)

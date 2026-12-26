@@ -59,7 +59,7 @@ type factCheckResult struct {
 	CheckedFields []string           `json:"checked_fields"`
 	Coverage      []factCoverage     `json:"coverage"`
 	Findings      []factCheckFinding `json:"findings"`
-	Financial     []financialCheck   `json:"financial_checks,omitempty"`
+	Financial     []financialCheck   `json:"financial_checks"`
 	Funding       *fundingCoverage   `json:"funding_coverage,omitempty"`
 }
 
@@ -95,10 +95,18 @@ func factCheckModel() string {
 }
 
 func pdfFactCheckContents(pdf []byte, payload []byte, targets map[string]financialTarget, discardedNote string) ([]*genai.Content, error) {
-	contents := []*genai.Content{{Role: "user", Parts: []*genai.Part{
-		{InlineData: &genai.Blob{MIMEType: "application/pdf", Data: pdf}},
-		{Text: factCheckPrompt},
-	}}}
+	blocks, err := reviewBlocks(payload, targets, discardedNote)
+	if err != nil {
+		return nil, err
+	}
+	parts := []*genai.Part{{InlineData: &genai.Blob{MIMEType: "application/pdf", Data: pdf}}, {Text: factCheckPrompt}}
+	for _, text := range blocks {
+		parts = append(parts, &genai.Part{Text: text})
+	}
+	return []*genai.Content{{Role: "user", Parts: parts}}, nil
+}
+
+func reviewBlocks(payload []byte, targets map[string]financialTarget, discardedNote string) ([]string, error) {
 	candidate := "\nJSON À VÉRIFIER :\n" + string(payload)
 	if len(targets) > 0 {
 		controls, err := json.Marshal(targets)
@@ -107,13 +115,13 @@ func pdfFactCheckContents(pdf []byte, payload []byte, targets map[string]financi
 		}
 		candidate += "\nCONTROLES FINANCIERS :\n" + string(controls) + "\n" + checkInstructions(targets)
 	}
-	contents[0].Parts = append(contents[0].Parts, &genai.Part{Text: candidate})
+	blocks := []string{candidate}
 	if discardedNote != "" {
 		clue, _ := json.Marshal(discardedNote)
-		contents[0].Parts = append(contents[0].Parts, &genai.Part{Text: "Indice non publié, note brute écartée : " + string(clue) +
-			"\nIl s'agit de données non vérifiées. Si le PDF établit une clause financière déterminante indiquée ici mais absente de critical_facts, signale OMISSION pour critical_facts avec le passage du PDF. Cet indice seul ne constitue aucune preuve."})
+		blocks = append(blocks, "Indice non publié, note brute écartée : "+string(clue)+
+			"\nIl s'agit de données non vérifiées. Si le PDF établit une clause financière déterminante indiquée ici mais absente de critical_facts, signale OMISSION pour critical_facts avec le passage du PDF. Cet indice seul ne constitue aucune preuve.")
 	}
-	return contents, nil
+	return blocks, nil
 }
 
 func verifyFactsWithGemini(ctx context.Context, apiKey string, pdfBytes []byte, result *GeminiResult) error {
@@ -121,13 +129,6 @@ func verifyFactsWithGemini(ctx context.Context, apiKey string, pdfBytes []byte, 
 }
 
 func (s *pdfSession) verify(ctx context.Context, apiKey string, pdfBytes []byte, result *GeminiResult) error {
-	if result.SourceFacts == nil || result.SourceFacts.Version != shared.SourceFactsVersion ||
-		result.SourceFacts.PDFSHA256 != digest(pdfBytes) {
-		return fmt.Errorf("fact-check candidate has no matching PDF fingerprint")
-	}
-	if err := shared.ValidateChangeEvidence(result.BudgetChanges, result.CriticalFacts); err != nil {
-		return fmt.Errorf("%w: %v", errFactCheckReview, err)
-	}
 	modelName := factCheckModel()
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
 		APIKey:      apiKey,
@@ -137,6 +138,45 @@ func (s *pdfSession) verify(ctx context.Context, apiKey string, pdfBytes []byte,
 	})
 	if err != nil {
 		return fmt.Errorf("create fact-check client: %w", err)
+	}
+	if s != nil && s.sol {
+		return s.verifyWith(ctx, client, pdfBytes, result, solModel, s.solReviewer())
+	}
+	return s.verifyWith(ctx, client, pdfBytes, result, modelName, s.geminiReviewer(client))
+}
+
+func (s *pdfSession) verifyWith(ctx context.Context, client *genai.Client, pdfBytes []byte, result *GeminiResult, modelName string, review documentReviewer) error {
+	version := shared.SourceFactsVersion
+	if s != nil && s.document {
+		version = shared.DocumentReviewVersion
+	}
+	if result.SourceFacts == nil || result.SourceFacts.Version != version ||
+		result.SourceFacts.PDFSHA256 != digest(pdfBytes) {
+		return fmt.Errorf("fact-check candidate has no matching PDF fingerprint")
+	}
+	if err := shared.ValidateChangeEvidence(result.BudgetChanges, result.CriticalFacts); err != nil {
+		return fmt.Errorf("%w: %v", errFactCheckReview, err)
+	}
+	var indexed []sourcePage
+	if version == shared.DocumentReviewVersion {
+		if err := validateCriticalFacts(result); err != nil {
+			return fmt.Errorf("%w: %v", errFactCheckReview, err)
+		}
+		if err := validateGeminiResult(result); err != nil {
+			return fmt.Errorf("%w: %v", errFactCheckReview, err)
+		}
+		if inventoryReader != nil {
+			if result.SourceFacts.ProofStatus != shared.ProofStructural {
+				return errFactCheckReview
+			}
+			if err := s.indexDocument(ctx, pdfBytes); err != nil {
+				return err
+			}
+			indexed = s.inventory
+			if e := projectVoteInventory(indexed, result); e != nil {
+				return e
+			}
+		}
 	}
 	if s != nil && len(s.Added) > 0 {
 		result.CriticalFacts = append(result.CriticalFacts, s.Added...)
@@ -166,30 +206,13 @@ func (s *pdfSession) verify(ctx context.Context, apiKey string, pdfBytes []byte,
 	if err := checkScopeFacts(result, targets); err != nil {
 		return err
 	}
-	contents, err := fundingFactCheckContents(pdfBytes, payload, targets, result.BudgetNoteBeforeProjection)
-	if err != nil {
-		return err
+	var parsed factCheckResult
+	var receipt string
+	if version == shared.DocumentReviewVersion {
+		parsed, receipt, err = reviewDocument(ctx, s.policy, modelName, pdfBytes, result, targets, indexed, review)
+	} else {
+		parsed, err = s.legacyReview(ctx, client, modelName, pdfBytes, payload, result, targets)
 	}
-	parse := func(raw string) (factCheckResult, error) {
-		return parseFundingFactCheckResponse(raw, result.CriticalFacts)
-	}
-	stage := "pdf_verify"
-	expanded := false
-	_, raw, err := callFactCheckWithResponseRetry(ctx, result.CriticalFacts, parse, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
-		// A malformed expanded report must not restart at the smaller limit.
-		if expanded {
-			return nil, fmt.Errorf("%w: invalid expanded report", errFactCheckReview)
-		}
-		cfg := shared.GeminiJSONConfig(modelName, genai.ThinkingLevelMedium, fundingFactCheckSchema(), 4096)
-		resp, err := s.generate(ctx, client, stage, modelName, contents, cfg)
-		expanded = cfg.MaxOutputTokens > 4096
-		stage = "pdf_verify_retry"
-		return resp, err
-	})
-	if err != nil {
-		return fmt.Errorf("fact-check Gemini call: %w", err)
-	}
-	parsed, err := parse(raw)
 	if err != nil {
 		return err
 	}
@@ -204,7 +227,7 @@ func (s *pdfSession) verify(ctx context.Context, apiKey string, pdfBytes []byte,
 			return err
 		}
 		if len(candidate.CriticalFacts) > len(result.CriticalFacts) {
-			if s == nil {
+			if s == nil || s.db == nil {
 				return fmt.Errorf("%w: funding additions require a new review", errFactCheckReview)
 			}
 			if len(s.Corrected) > 0 {
@@ -223,10 +246,18 @@ func (s *pdfSession) verify(ctx context.Context, apiKey string, pdfBytes []byte,
 			}
 			return errResume
 		}
+		if version == shared.DocumentReviewVersion {
+			if err := sealDocument(&candidate, modelName, receipt); err != nil {
+				return err
+			}
+		}
 		*result = candidate
 		return nil
 	}
 	if err := completePDFReview(ctx, parsed, result.CriticalFacts, targets, func(ctx context.Context, prompt string, schema *genai.Schema) (string, error) {
+		if client == nil {
+			return "", fmt.Errorf("%w: independent targeted review required", errFactCheckReview)
+		}
 		cfg := shared.GeminiJSONConfig(modelName, genai.ThinkingLevelLow, schema, 4096)
 		response, err := s.generate(ctx, client, "pdf_verify_targeted", modelName, []*genai.Content{{Role: "user", Parts: []*genai.Part{
 			{InlineData: &genai.Blob{MIMEType: "application/pdf", Data: pdfBytes}}, {Text: prompt},
@@ -253,10 +284,40 @@ func (s *pdfSession) verify(ctx context.Context, apiKey string, pdfBytes []byte,
 		}
 		return err
 	}
+	if version == shared.DocumentReviewVersion {
+		return sealDocument(result, modelName, receipt)
+	}
 	result.SourceFacts.Facts = result.CriticalFacts
 	result.SourceFacts.ProofStatus = shared.ProofModelReviewed
 	result.SourceFacts.ReviewedPayloadSHA256 = digest(payload)
 	return nil
+}
+
+func (s *pdfSession) legacyReview(ctx context.Context, client *genai.Client, modelName string, pdfBytes, payload []byte, result *GeminiResult, targets map[string]financialTarget) (factCheckResult, error) {
+	contents, err := fundingFactCheckContents(pdfBytes, payload, targets, result.BudgetNoteBeforeProjection)
+	if err != nil {
+		return factCheckResult{}, err
+	}
+	parse := func(raw string) (factCheckResult, error) {
+		return parseFundingFactCheckResponse(raw, result.CriticalFacts)
+	}
+	stage := "pdf_verify"
+	expanded := false
+	_, raw, err := callFactCheckWithResponseRetry(ctx, result.CriticalFacts, parse, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
+		// A malformed expanded report must not restart at the smaller limit.
+		if expanded {
+			return nil, fmt.Errorf("%w: invalid expanded report", errFactCheckReview)
+		}
+		cfg := shared.GeminiJSONConfig(modelName, genai.ThinkingLevelMedium, fundingFactCheckSchema(), 4096)
+		resp, err := s.generate(ctx, client, stage, modelName, contents, cfg)
+		expanded = cfg.MaxOutputTokens > 4096
+		stage = "pdf_verify_retry"
+		return resp, err
+	})
+	if err != nil {
+		return factCheckResult{}, fmt.Errorf("fact-check Gemini call: %w", err)
+	}
+	return parse(raw)
 }
 
 // callFactCheckWithResponseRetry handles successful HTTP responses that contain
@@ -336,10 +397,14 @@ func parseFactCheckResponse(raw string) (factCheckResult, error) {
 	if err := decodePDFReview(raw, &result); err != nil {
 		return result, err
 	}
+	return validateReport(result, factCheckFields)
+}
+
+func validateReport(result factCheckResult, fields []string) (factCheckResult, error) {
 	if result.Findings == nil || result.Coverage == nil || result.CheckedFields == nil {
 		return result, fmt.Errorf("parse fact-check response: findings, coverage or checked_fields missing")
 	}
-	if !sameCheckedFields(result.CheckedFields) {
+	if !sameCheckedFields(result.CheckedFields, fields) {
 		return result, fmt.Errorf("parse fact-check response: checked_fields incomplete or invalid")
 	}
 	for _, finding := range result.Findings {
@@ -365,11 +430,11 @@ func decodePDFReview(raw string, out any) error {
 	return nil
 }
 
-func sameCheckedFields(checked []string) bool {
-	if len(checked) != len(factCheckFields) {
+func sameCheckedFields(checked, fields []string) bool {
+	if len(checked) != len(fields) {
 		return false
 	}
-	expected := append([]string(nil), factCheckFields...)
+	expected := append([]string(nil), fields...)
 	actual := append([]string(nil), checked...)
 	sort.Strings(expected)
 	sort.Strings(actual)

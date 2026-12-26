@@ -392,3 +392,11 @@ func TestSitePublicationIsBoundToApprovedRows(t *testing.T) {
 	_, err = publicationAck("C", stale)
 	require.Error(t, err)
 }
+
+func TestActCoverageUsesOnlyIdentifiedDocuments(t *testing.T) {
+	ids := []string{"D01-2026_001.pdf", "D02-2026_002.pdf", "MOTION-2026_003.pdf", "D04-2026_004-MOTION.pdf"}
+	rows := []DeliberationRecord{{ID: ids[1]}, {ID: ids[2]}, {ID: ids[3]}}
+	require.Equal(t, &ActCoverage{Deliberations: 1, ExpectedDeliberations: 2, Motions: 2, ExpectedMotions: 2}, actCoverage(ids, rows))
+	require.Nil(t, actCoverage(append(ids, "annexe.pdf"), rows))
+	require.Nil(t, actCoverage(ids, append(rows, rows[0])))
+}

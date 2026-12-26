@@ -16,7 +16,7 @@ func TestColdNewsletterStatsReflectNonUnanimousVotes(t *testing.T) {
 	if stats.voteClimat != "VOTES NON UNANIMES" {
 		t.Fatalf("voteClimat = %q", stats.voteClimat)
 	}
-	if stats.voteStats != "2 délib. non unanimes / 1 avec voix contre / 1 avec abstention / jusqu'à 9 voix contre" {
+	if stats.voteStats != "2 votes non unanimes / 1 avec voix contre / 1 avec abstention / jusqu'à 9 voix contre" {
 		t.Fatalf("voteStats = %q", stats.voteStats)
 	}
 }
@@ -53,7 +53,7 @@ func TestColdNewsletterStatsReportOppositionAndAbstentionsSeparately(t *testing.
 	if stats.voteClimat != "VOTES NON UNANIMES" {
 		t.Fatalf("voteClimat = %q", stats.voteClimat)
 	}
-	want := "3 délib. non unanimes / 2 avec voix contre / 2 avec abstentions / jusqu'à 9 voix contre"
+	want := "3 votes non unanimes / 2 avec voix contre / 2 avec abstentions / jusqu'à 9 voix contre"
 	if stats.voteStats != want {
 		t.Fatalf("voteStats = %q, want %q", stats.voteStats, want)
 	}
@@ -70,7 +70,7 @@ func TestColdNewsletterStatsNovemberCouncilVoteBreakdown(t *testing.T) {
 	if stats.voteClimat != "VOTES NON UNANIMES" {
 		t.Fatalf("voteClimat = %q", stats.voteClimat)
 	}
-	want := "5 délib. non unanimes / 2 avec voix contre / 3 avec abstentions / jusqu'à 30 voix contre"
+	want := "5 votes non unanimes / 2 avec voix contre / 3 avec abstentions / jusqu'à 30 voix contre"
 	if stats.voteStats != want {
 		t.Fatalf("voteStats = %q, want %q", stats.voteStats, want)
 	}
@@ -172,7 +172,7 @@ func TestFinalizeNewsletterParamsOverridesModelFacts(t *testing.T) {
 	if params.BudgetTotal != "" || params.HasGlobalBudget {
 		t.Fatalf("misleading global budget remains: %+v", params)
 	}
-	if params.VoteClimat != "VOTES NON UNANIMES" || params.VoteStats != "1 délib. non unanime / 1 avec abstention" {
+	if params.VoteClimat != "VOTES NON UNANIMES" || params.VoteStats != "1 vote non unanime / 1 avec abstention" {
 		t.Fatalf("model vote figures remain: %+v", params)
 	}
 	if params.CouncilTitle != "Conseil municipal du 28 septembre 2026" || params.CouncilDate != "28 septembre 2026" || params.TotalDelibsInCouncil != 2 || params.TotalCouncils != 10 || params.TotalDelibs != 171 {
@@ -191,6 +191,18 @@ func TestDeterministicMainIssueSelectsDecisionsAfterBackground(t *testing.T) {
 	got := deterministicMainIssue(params)
 	if !strings.HasPrefix(got, "Le conseil lui attribue une subvention") || !strings.Contains(got, "Le conseil approuve une convention") || strings.Contains(got, "fait face") {
 		t.Fatalf("introduction must lead with two decisions, got %q", got)
+	}
+}
+
+func TestNewsletterAmendmentIntro(t *testing.T) {
+	const lead = "Le conseil municipal modifie les règlements de fonctionnement des trois crèches municipales à compter du 1er janvier 2027."
+	p := &NewsletterParams{Adopted: []AdoptedItem{{Context: lead + " Le maire est autorisé à signer."}}}
+	if err := validateNewsletterIntro(p); err != nil || deterministicMainIssue(p) != lead {
+		t.Fatal(err, deterministicMainIssue(p))
+	}
+	p.Adopted[0].Context = "Le conseil constate que le règlement modifie la tarification."
+	if validateNewsletterIntro(p) == nil {
+		t.Fatal("background accepted")
 	}
 }
 

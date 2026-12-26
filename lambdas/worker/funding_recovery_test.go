@@ -218,15 +218,34 @@ func TestFundingRejectsUnprovedLinksAndUnsafeRepairs(t *testing.T) {
 }
 
 func TestFundingAdditionRequiresNewCoverage(t *testing.T) {
-	t.Run("stale", func(t *testing.T) { checkFundingAddition(t, false) })
-	t.Run("reviewed", func(t *testing.T) { checkFundingAddition(t, true) })
+	t.Run("stale", func(t *testing.T) { checkFundingAddition(t, false, false) })
+	t.Run("reviewed", func(t *testing.T) { checkFundingAddition(t, true, false) })
 }
 
-func checkFundingAddition(t *testing.T, fresh bool) {
+func TestDocumentFundingAddition(t *testing.T) {
+	t.Run("stale", func(t *testing.T) { checkFundingAddition(t, false, true) })
+	t.Run("reviewed", func(t *testing.T) { checkFundingAddition(t, true, true) })
+}
+
+func checkFundingAddition(t *testing.T, fresh, document bool) {
 	t.Helper()
 	r, pdf := fundingCandidate(t, "D23-incomplet")
 	report := fundingReplay(t, "D23-incomplet", r)
-	raw, err := json.Marshal(report)
+	if document {
+		r.IsSubstantial, r.ClimateImpact = false, ""
+		r.SourceFacts.Version = shared.DocumentReviewVersion
+	}
+	encode := func(candidate *GeminiResult, report factCheckResult) ([]byte, error) {
+		if !document {
+			return json.Marshal(report)
+		}
+		d := simulatedReport(t, candidate, report)
+		if len(report.Findings) > 0 {
+			d.Axes[2].Status = "OMISSION"
+		}
+		return json.Marshal(d)
+	}
+	raw, err := encode(r, report)
 	require.NoError(t, err)
 	t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://fixture.invalid")
 	saved := http.DefaultTransport
@@ -235,7 +254,7 @@ func checkFundingAddition(t *testing.T, fresh bool) {
 	http.DefaultTransport = workerMigrationTransport(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, "fixture.invalid", req.URL.Host)
 		calls++
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, raw)))}, nil
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"modelVersion":%q,"responseId":"fixture","candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, factCheckModel(), raw)))}, nil
 	})
 	h := WorkerHandler{ddb: newConcurrentMock(1)}
 	msg := SQSPayload{CouncilID: "C", PDFURL: "A.pdf", owner: "worker"}
@@ -243,10 +262,12 @@ func checkFundingAddition(t *testing.T, fresh bool) {
 	require.NoError(t, h.claimReview(ctx, msg, msg.owner))
 	s, err := h.loadSession(ctx, msg, pdf)
 	require.NoError(t, err)
+	s.document = document
 	require.ErrorIs(t, s.verify(ctx, "fixture", pdf, r), errResume)
 	require.False(t, r.SourceFacts.Reviewed())
 	s, err = h.loadSession(ctx, msg, pdf)
 	require.NoError(t, err)
+	s.document = document
 	require.Len(t, s.Added, 5)
 	for _, f := range s.Added {
 		require.Equal(t, "ARTICLE", f.Audience)
@@ -272,12 +293,21 @@ func checkFundingAddition(t *testing.T, fresh bool) {
 				}
 			}
 		}
-		raw, err = json.Marshal(next)
+		candidate := *r
+		candidate.CriticalFacts = all
+		raw, err = encode(&candidate, next)
 		require.NoError(t, err)
 		require.NoError(t, s.verify(ctx, "fixture", pdf, r))
 		require.True(t, r.SourceFacts.Reviewed())
 		require.Equal(t, all, r.SourceFacts.Facts)
-		require.Equal(t, digest(s.Corrected), r.SourceFacts.ReviewedPayloadSHA256)
+		if document {
+			hash, err := r.ReviewDigest()
+			require.NoError(t, err)
+			require.Equal(t, hash, r.SourceFacts.ReviewedPayloadSHA256)
+			require.Equal(t, digest(raw), r.SourceFacts.ResponseSHA256)
+		} else {
+			require.Equal(t, digest(s.Corrected), r.SourceFacts.ReviewedPayloadSHA256)
+		}
 		require.Equal(t, 2, calls)
 		return
 	}

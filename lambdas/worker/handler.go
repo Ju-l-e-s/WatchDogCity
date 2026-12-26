@@ -82,15 +82,53 @@ func (h *WorkerHandler) handleBatch(ctx context.Context, event events.SQSEvent, 
 }
 
 func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiResult, []byte, error) {
+	live := os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != ""
+	if live && (!shared.DocumentScopeAllows(msg.CouncilID) || !shared.MunicipalPDFURL(msg.PDFURL)) {
+		return nil, nil, inventoryHold("PDF outside authorized scope")
+	}
 	dlCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	pdf, err := downloadPDF(dlCtx, msg.PDFURL)
 	cancel()
 	if err != nil {
 		return nil, nil, err
 	}
+	contract, provider := os.Getenv("DOCUMENT_REVIEW_CONTRACT"), os.Getenv("DOCUMENT_REVIEW_PROVIDER")
+	var origin string
+	if (os.Getenv("DOCUMENT_AUTHORIZATION") != "" || os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "") && (contract != "v3" || (live && provider != "sol") || os.Getenv("DOCUMENT_AUTHORIZATION") != "council" || inventoryReader == nil || shared.CouncilLimit() == 0) {
+		return nil, pdf, inventoryHold("invalid council authorization configuration")
+	}
+	if provider != "" && (contract != "v3" || provider != "sol" || inventoryReader == nil || shared.CouncilLimit() == 0 || os.Getenv("OPENAI_API_KEY") == "") {
+		return nil, pdf, inventoryHold("invalid document review provider or budget")
+	}
+	switch contract {
+	case "", "v2":
+	case "v3":
+		reviewPDF, sourceDigest, err := h.reviewInput(ctx, msg, pdf)
+		if err != nil {
+			return nil, pdf, err
+		}
+		pdf, origin = reviewPDF, sourceDigest
+	default:
+		return nil, pdf, inventoryHold("unknown document contract")
+	}
 	s, err := h.loadSession(ctx, msg, pdf)
 	if err != nil {
 		return nil, pdf, err
+	}
+	if contract == "v3" {
+		s.document, s.sol, s.policy, s.origin = true, provider == "sol", materialPolicy, origin
+		s.authorized = os.Getenv("DOCUMENT_AUTHORIZATION") == "council"
+		if !s.sol && len(s.Sol) > 0 {
+			return nil, pdf, inventoryHold("review provider changed")
+		}
+	}
+	if live {
+		if err := s.indexDocument(ctx, pdf); err != nil {
+			return nil, pdf, err
+		}
+		if err := externalPDFPrivacy(s.inventory); err != nil {
+			return nil, pdf, err
+		}
 	}
 	key := os.Getenv("GEMINI_API_KEY")
 	table := os.Getenv("COUNCILS_TABLE")
@@ -98,8 +136,13 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 	gemCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	result, err := s.extract(gemCtx, key, pdf)
 	cancel()
+	extractOK := err == nil
 	if err == nil {
-		checkCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		timeout := 90 * time.Second
+		if s.sol {
+			timeout = solCountTimeout + solReviewTimeout + solSaveMargin + 20*time.Second
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, timeout)
 		err = s.verify(checkCtx, key, pdf, result)
 		cancel()
 		if errors.Is(err, errResume) && msg.continuation != "" {
@@ -118,11 +161,15 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 			} else if errors.Is(err, errFactCheckReview) {
 				outcome = "source_review"
 			}
-			log.Printf("METRIC: GeminiFactCheckFailure count=1 deliberation=%s outcome=%s", deliberationID(msg.PDFURL), outcome)
+			metric := "GeminiFactCheckFailure"
+			if s.sol {
+				metric = "SolFactCheckFailure"
+			}
+			log.Printf("METRIC: %s count=1 deliberation=%s outcome=%s", metric, deliberationID(msg.PDFURL), outcome)
 		}
 	}
 	if err != nil {
-		if !isSubstantiveFactCheckRejection(err) {
+		if !(extractOK && s.sol) && !isSubstantiveFactCheckRejection(err) {
 			if e := shared.RecordGeminiError(ctx, h.ddb, table); e != nil {
 				log.Printf("record Gemini error: %v", e)
 			}
@@ -134,7 +181,9 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 			log.Printf("record Gemini success: %v", e)
 		}
 	}
-	result.FactCheckModel = factCheckModel()
+	if result.FactCheckModel == "" {
+		result.FactCheckModel = factCheckModel()
+	}
 	result.FactCheckedAt = time.Now().UTC().Format(time.RFC3339)
 	return result, pdf, nil
 }
@@ -298,11 +347,12 @@ func (h *WorkerHandler) handleRecord(ctx context.Context, msg SQSPayload, result
 	if result == nil || result.FactCheckModel == "" || result.FactCheckedAt == "" {
 		return fmt.Errorf("%w: refusing to store deliberation without a passed PDF fact check", errFactCheckReview)
 	}
+	if os.Getenv("DOCUMENT_REVIEW_CONTRACT") == "v3" && (result.SourceFacts == nil || result.SourceFacts.Version != shared.DocumentReviewVersion) {
+		return fmt.Errorf("%w: missing v3 document proof", errFactCheckReview)
+	}
 	if result.SourceFacts != nil {
-		payload, err := factCheckPayload(result)
-		if err != nil || result.SourceFacts.Version != shared.SourceFactsVersion ||
-			result.SourceFacts.ProofStatus != shared.ProofModelReviewed ||
-			result.SourceFacts.ReviewedPayloadSHA256 != digest(payload) {
+		hash, err := result.ReviewDigest()
+		if err != nil || !result.SourceFacts.Reviewed() || result.SourceFacts.ReviewedPayloadSHA256 != hash {
 			return fmt.Errorf("%w: refusing to store deliberation without matching source fact review", errFactCheckReview)
 		}
 	}
@@ -340,6 +390,10 @@ func (h *WorkerHandler) handleRecord(ctx context.Context, msg SQSPayload, result
 		fields["fact_checked_at"] = result.FactCheckedAt
 	}
 	if result.SourceFacts != nil {
+		if result.SourceFacts.Version == shared.DocumentReviewVersion {
+			delete(fields, "climate_impact")
+			delete(fields, "is_substantial")
+		}
 		packet := *result.SourceFacts
 		packet.Facts = result.CriticalFacts
 		fields["source_facts"] = packet
@@ -376,7 +430,7 @@ func downloadPDF(ctx context.Context, url string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

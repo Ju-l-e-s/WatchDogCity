@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +20,8 @@ var (
 	validBudgetTypes    = shared.BudgetTypes
 	validClimateImpacts = shared.ClimateImpacts
 )
+
+const importanceInstruction = `- "is_substantial" vaut "true" pour un budget, une DSP, un projet structurant, ou une décision réglementaire / motion à forte portée symbolique ou écologique globale (ex: motions d'opposition aux vols de nuit, chartes environnementales, etc.), même si son budget est de 0 €.`
 
 const deliberationPrompt = `Tu es un vulgarisateur neutre et un traducteur factuel pour L'Observatoire de Bègles, chargé de décrypter les délibérations de la ville.
 Extrais les informations du PDF fourni au format JSON strict imposé par le schéma de réponse.
@@ -80,7 +84,7 @@ Règles supplémentaires :
 - Le champ "budget_breakdown" est un tableau de ventilation détaillée. Laisse vide [] sauf si c'est un VOTE DU BUDGET ou des subventions à de multiples associations.
   Si renseigné, représente une ventilation complète. L’arrondi à l’euro peut faire varier la somme historique de 1 € au plus.
   Pour "topic_tag" dans budget_breakdown, utilise UNIQUEMENT une de ces valeurs exactes : Administration, Sport, Budget, Sécurité, Environnement, Mobilité, Social, Culture, Urbanisme, Éducation.
-- "is_substantial" vaut "true" pour un budget, une DSP, un projet structurant, ou une décision réglementaire / motion à forte portée symbolique ou écologique globale (ex: motions d'opposition aux vols de nuit, chartes environnementales, etc.), même si son budget est de 0 €.
+` + importanceInstruction + `
 - Si pas de vote, "has_vote" = false et compteurs à null.
 - Si "has_vote" = true, au moins un des compteurs (pour/contre/abstention) doit être un entier ≥ 0. Total plausible ≤ 60. Un compteur non indiqué reste à null.
 - Ne génère aucun texte en dehors du JSON.` + sourceFactsInstructions
@@ -187,6 +191,9 @@ func analyzeWithGemini(ctx context.Context, apiKey string, pdfBytes []byte) (*Ge
 }
 
 func (s *pdfSession) extract(ctx context.Context, apiKey string, pdfBytes []byte) (*GeminiResult, error) {
+	if err := s.indexDocument(ctx, pdfBytes); err != nil {
+		return nil, err
+	}
 	modelName := os.Getenv("GEMINI_MODEL")
 	if modelName == "" {
 		modelName = shared.PDFExtractionModel
@@ -204,8 +211,17 @@ func (s *pdfSession) extract(ctx context.Context, apiKey string, pdfBytes []byte
 		return nil, fmt.Errorf("create gemini client: %w", err)
 	}
 
-	cfg := shared.GeminiJSONConfig(modelName, genai.ThinkingLevelMinimal, deliberationSchema, pdfExtractionMaxTokens)
-	resp, err := s.generate(ctx, client, "pdf_extract", modelName, pdfExtractionContents(pdfBytes), cfg)
+	schema, contents := deliberationSchema, pdfExtractionContents(pdfBytes)
+	if s != nil && s.document {
+		schema = documentExtractionSchema()
+		contents[0].Parts[1].Text = documentExtractionPrompt()
+		if s.inventory != nil {
+			contents[0].Parts[1].Text += inventoryInstructions + `
+Distingue les obligations qui conditionnent le service rendu, les urgences et la continuité des simples modalités internes de réunion ou de coordination. Ne déduis pas une équivalence de deux libellés ou de deux unités différentes.`
+		}
+	}
+	cfg := shared.GeminiJSONConfig(modelName, genai.ThinkingLevelMinimal, schema, pdfExtractionMaxTokens)
+	resp, err := s.generate(ctx, client, "pdf_extract", modelName, contents, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("gemini generate: %w", err)
 	}
@@ -217,6 +233,24 @@ func (s *pdfSession) extract(ctx context.Context, apiKey string, pdfBytes []byte
 }
 
 const pdfExtractionMaxTokens = 8192
+
+func documentFields(fields []string) []string {
+	return slices.DeleteFunc(slices.Clone(fields), func(k string) bool { return k == "is_substantial" || k == "climate_impact" })
+}
+
+func documentExtractionPrompt() string {
+	return strings.Replace(deliberationPrompt, importanceInstruction, "- Le thème est un classement éditorial. Un effet environnemental matériel exige un fait cité. Une imputation comptable ne constitue pas un impact citoyen.", 1)
+}
+
+func documentExtractionSchema() *genai.Schema {
+	schema := *deliberationSchema
+	schema.Properties = maps.Clone(schema.Properties)
+	delete(schema.Properties, "climate_impact")
+	delete(schema.Properties, "is_substantial")
+	schema.Required = documentFields(schema.Required)
+	schema.PropertyOrdering = documentFields(schema.PropertyOrdering)
+	return &schema
+}
 
 func pdfExtractionContents(pdfBytes []byte) []*genai.Content {
 	return []*genai.Content{
@@ -252,6 +286,58 @@ func (s *pdfSession) prepare(ctx context.Context, resp *genai.GenerateContentRes
 		return nil, err
 	}
 
+	version := shared.SourceFactsVersion
+	if s != nil && s.document {
+		version = shared.DocumentReviewVersion
+		var fields map[string]json.RawMessage
+		if !uniqueKeys(raw) || json.Unmarshal([]byte(raw), &fields) != nil {
+			return nil, fmt.Errorf("%w: invalid document fields", errFactCheckReview)
+		}
+		schema := documentExtractionSchema()
+		for name := range fields {
+			if schema.Properties[name] == nil {
+				return nil, fmt.Errorf("%w: unknown document field", errFactCheckReview)
+			}
+		}
+		for _, name := range schema.Required {
+			if fields[name] == nil || string(fields[name]) == "null" {
+				return nil, fmt.Errorf("%w: missing %s", errFactCheckReview, name)
+			}
+		}
+		var vote struct {
+			HasVote *bool `json:"has_vote"`
+		}
+		if json.Unmarshal(fields["vote"], &vote) != nil || vote.HasVote == nil {
+			return nil, fmt.Errorf("%w: missing vote status", errFactCheckReview)
+		}
+		// An explicitly empty impact is the existing display sentinel, not an
+		// assertion of no effect. A missing key is still a D9 failure.
+		if result.AnalysisData.Impacts == nil {
+			var analysis map[string]json.RawMessage
+			if json.Unmarshal(fields["analysis_data"], &analysis) != nil || string(analysis["impacts"]) != "null" {
+				return nil, fmt.Errorf("%w: missing impact field", errFactCheckReview)
+			}
+			result.AnalysisData.Impacts = new("Néant")
+		}
+		// Freeze optional collections in the form stored by DynamoDB before
+		// sending the candidate. Never normalize nullable vote counters.
+		if result.Acronyms == nil {
+			result.Acronyms = map[string]string{}
+		}
+		if result.BudgetBreakdown == nil {
+			result.BudgetBreakdown = []BudgetBreakdownItem{}
+		}
+	}
+	result.SourceFacts = &shared.SourceFacts{Version: version, PDFSHA256: digest(pdfBytes), ProofStatus: shared.ProofStructural}
+	if s != nil && s.document && s.inventory != nil {
+		result.SourceFacts.OriginalSHA256 = s.origin
+		if digest(pdfBytes) != s.PDFSHA256 {
+			return nil, inventoryHold("PDF changed since extraction")
+		}
+		if err := projectSessionDate(s.inventory, result); err != nil {
+			return nil, err
+		}
+	}
 	projectCounts(result.CriticalFacts)
 	if err := validateCriticalFacts(result); err != nil {
 		return nil, fmt.Errorf("validate Gemini source facts: %w", err)
@@ -276,8 +362,7 @@ func (s *pdfSession) prepare(ctx context.Context, resp *genai.GenerateContentRes
 		return nil, fmt.Errorf("validate gemini result: %w", err)
 	}
 
-	result.SourceFacts = &shared.SourceFacts{Version: shared.SourceFactsVersion, PDFSHA256: digest(pdfBytes),
-		ProofStatus: shared.ProofStructural, Facts: result.CriticalFacts}
+	result.SourceFacts.Facts = result.CriticalFacts
 
 	if resp.UsageMetadata != nil {
 		result.InputTokens = resp.UsageMetadata.PromptTokenCount
@@ -327,11 +412,17 @@ func validateGeminiResult(r *GeminiResult) error {
 	}
 	r.BudgetType = canonical
 
-	canonical, ok = shared.MatchClimateImpact(r.ClimateImpact)
-	if !ok {
-		return fmt.Errorf("invalid climate_impact %q (must be one of %v)", r.ClimateImpact, validClimateImpacts)
+	if r.SourceFacts != nil && r.SourceFacts.Version == shared.DocumentReviewVersion {
+		if r.ClimateImpact != "" || r.IsSubstantial {
+			return fmt.Errorf("unexpected legacy classification")
+		}
+	} else {
+		canonical, ok = shared.MatchClimateImpact(r.ClimateImpact)
+		if !ok {
+			return fmt.Errorf("invalid climate_impact %q (must be one of %v)", r.ClimateImpact, validClimateImpacts)
+		}
+		r.ClimateImpact = canonical
 	}
-	r.ClimateImpact = canonical
 
 	if r.BudgetImpact < 0 || (r.BudgetType == "AUCUN") != (r.BudgetImpact == 0) {
 		return fmt.Errorf("budget_type=%s incompatible with budget_impact=%d", r.BudgetType, r.BudgetImpact)

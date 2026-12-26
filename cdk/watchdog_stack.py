@@ -1,4 +1,5 @@
 import json
+from datetime import date
 import os
 from pathlib import Path
 from aws_cdk import (
@@ -122,7 +123,7 @@ class WatchdogStack(Stack):
         pdf_queue = sqs.Queue(
             self, "PdfQueue",
             queue_name="watchdog-pdf-queue",
-            visibility_timeout=Duration.minutes(6),
+            visibility_timeout=Duration.minutes(48),
             dead_letter_queue=sqs.DeadLetterQueue(
                 # Keep messages alive across the 10-minute Gemini circuit-breaker
                 # window; transient quota/provider recovery should not strand an
@@ -136,6 +137,18 @@ class WatchdogStack(Stack):
         worker_model = os.environ.get("GEMINI_PDF_EXTRACT_MODEL") or "gemini-3.5-flash-lite"
         pdf_fact_check_model = os.environ.get("GEMINI_PDF_VERIFY_MODEL") or "gemini-3.8-flash"
         newsletter_fact_check_model = os.environ.get("GEMINI_NEWSLETTER_VERIFY_MODEL") or "gemini-3.8-flash"
+
+        document_scope = os.environ.get("DOCUMENT_API_COUNCIL", "")
+        if document_scope and not (
+            document_scope == "*" or document_scope.startswith("https://www.mairie-begles.fr/")
+        ):
+            raise ValueError("Invalid DOCUMENT_API_COUNCIL")
+        document_from = os.environ.get("DOCUMENT_API_FROM_DATE", "")
+        if document_scope == "*":
+            date.fromisoformat(document_from)
+        api_limit = os.environ.get("API_COUNCIL_MICRO_USD") or "0"
+        if document_scope and (not api_limit.isascii() or not api_limit.isdecimal() or not 1 <= int(api_limit) <= 5_000_000):
+            raise ValueError("A valid API_COUNCIL_MICRO_USD is required for document processing")
 
         # ── Lambda common config ──────────────────────────────────────────
         council_data_env = {
@@ -152,7 +165,12 @@ class WatchdogStack(Stack):
             code=lambda_.Code.from_asset("../dist/orchestrator.zip"),
             timeout=Duration.minutes(3),
             log_retention=logs.RetentionDays.TWO_WEEKS,
-            environment={**council_data_env, "PDF_QUEUE_URL": pdf_queue.queue_url},
+            environment={
+                **council_data_env,
+                "DOCUMENT_API_COUNCIL": document_scope,
+                "DOCUMENT_API_FROM_DATE": document_from,
+                "PDF_QUEUE_URL": pdf_queue.queue_url,
+            },
         )
         councils_table.grant(orchestrator, "dynamodb:Scan", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem")
         deliberations_table.grant(orchestrator, "dynamodb:Query")
@@ -165,12 +183,19 @@ class WatchdogStack(Stack):
             architecture=lambda_.Architecture.ARM_64,
             handler="bootstrap",
             code=lambda_.Code.from_asset("../dist/worker.zip"),
-            timeout=Duration.minutes(5),
-            memory_size=512,
+            timeout=Duration.minutes(8),
+            memory_size=1024,
             log_retention=logs.RetentionDays.TWO_WEEKS,
             environment={
                 **council_data_env,
                 "GEMINI_API_KEY": gemini_api_key,
+                "DOCUMENT_REVIEW_CONTRACT": "v3",
+                "DOCUMENT_REVIEW_PROVIDER": "sol",
+                "DOCUMENT_AUTHORIZATION": "council",
+                "DOCUMENT_API_COUNCIL": document_scope,
+                "DOCUMENT_FOOTER_SHA256": os.environ.get("DOCUMENT_FOOTER_SHA256", ""),
+                **({"OPENAI_API_KEY": "{{resolve:secretsmanager:watchdogcity-openai-api:SecretString}}"} if document_scope else {}),
+                "API_COUNCIL_MICRO_USD": api_limit,
                 "GEMINI_MODEL": worker_model,
                 "GEMINI_FACT_CHECK_MODEL": pdf_fact_check_model,
             },
@@ -238,6 +263,8 @@ class WatchdogStack(Stack):
                 "COUNCILS_TABLE": councils_table.table_name,
                 "DELIBERATIONS_TABLE": deliberations_table.table_name,
                 "GEMINI_API_KEY": gemini_api_key,
+                "API_COUNCIL_MICRO_USD": api_limit,
+                "DOCUMENT_API_COUNCIL": document_scope,
                 "GEMINI_MODEL": validator_gemini_model,
                 "GEMINI_FACT_CHECK_MODEL": newsletter_fact_check_model,
                 "PUBLISHER_FUNCTION_NAME": publisher.function_name,

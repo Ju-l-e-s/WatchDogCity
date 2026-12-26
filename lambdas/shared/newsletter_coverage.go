@@ -72,10 +72,14 @@ func reviewedBrief(d ColdDeliberation) (string, bool) {
 	if !d.SourceFacts.Reviewed() {
 		return "", false
 	}
-	multiple := d.multipleAmounts()
+	return briefText(d.SourceFacts.Facts, d.multipleAmounts())
+}
+
+// Used before review for the candidate and after approval for the newsletter.
+func briefText(facts []SourceFact, multiple bool) (string, bool) {
 	required := make(map[string]SourceFact)
 	var hasDecision bool
-	for _, f := range d.SourceFacts.Facts {
+	for _, f := range facts {
 		if requiredInBrief(f, multiple) {
 			required[f.ID] = f
 			hasDecision = hasDecision || f.Kind == "DECISION"
@@ -84,10 +88,10 @@ func reviewedBrief(d ColdDeliberation) (string, bool) {
 	if !hasDecision {
 		return "", false
 	}
-	groups, grouped := groupBriefTotals(d.SourceFacts.Facts, required)
+	groups, grouped := groupBriefTotals(facts, required)
 	var lines []string
 	seen := make(map[string]bool)
-	for _, f := range d.SourceFacts.Facts {
+	for _, f := range facts {
 		line, isTotal := groups[f.ID]
 		if !isTotal {
 			if !requiredInBrief(f, multiple) || grouped[f.ID] {

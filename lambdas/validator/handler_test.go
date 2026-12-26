@@ -1766,3 +1766,25 @@ func TestNewsletterFactCheckQuarantinePreservesCompleteSite(t *testing.T) {
 		t.Fatal("quarantine prevented independent site recovery")
 	}
 }
+
+func TestCorrectedSentSessionPublishesOnly(t *testing.T) {
+	c := okCouncilRec()
+	c.SentAt = "2026-12-20T15:37:00Z"
+	c.CampaignID = 59
+	db, client := &mockDDB{}, &mockLambda{}
+	h := makeHandler(db, client, nil)
+	if err := h.handleApproved(t.Context(), &c, nil, shared.Verdict{Status: "APPROVED"}); err != nil {
+		t.Fatal(err)
+	}
+	u := db.updateItemCalls[0]
+	if !strings.Contains(*u.ConditionExpression, "newsletter_sent_at = :sent") || strings.Contains(*u.UpdateExpression, "newsletter_") || u.ExpressionAttributeValues[":draft"].(*ddbtypes.AttributeValueMemberBOOL).Value {
+		t.Fatal("sent newsletter mutated or rearmed")
+	}
+	if len(client.invokeCalls) != 1 || *client.invokeCalls[0].FunctionName != "publisher-fn" {
+		t.Fatal("expected only site publication")
+	}
+	c.CampaignID = 0
+	if err := h.dispatchApproved(t.Context(), &c, nil); err != nil || len(client.invokeCalls) != 2 || *client.invokeCalls[1].FunctionName != "publisher-fn" {
+		t.Fatal("missing campaign ID must not rearm dispatch")
+	}
+}

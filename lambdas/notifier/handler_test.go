@@ -902,3 +902,25 @@ func TestSiteApprovalCannotAuthorizeNewsletter(t *testing.T) {
 		t.Fatal("stale manifest")
 	}
 }
+
+func TestManualDeliveryBlocksDraftAndPreview(t *testing.T) {
+	db := &fakeDDB{getResponse: func(*dynamodb.GetItemInput) (*dynamodb.GetItemOutput, error) {
+		return &dynamodb.GetItemOutput{Item: map[string]types.AttributeValue{
+			"council_id":             &types.AttributeValueMemberS{Value: "offline"},
+			"qc_status":              &types.AttributeValueMemberS{Value: "APPROVED"},
+			"newsletter_sent_at":     &types.AttributeValueMemberS{Value: "2026-12-20T15:37:00Z"},
+			"newsletter_campaign_id": &types.AttributeValueMemberN{Value: "59"},
+		}}, nil
+	}}
+	d := newDeps(db, time.Now())
+	d.brevoListID = 2
+	d.httpClient = &fakeHTTP{route: func(*http.Request) fakeResp { t.Fatal("unexpected Brevo call"); return fakeResp{} }}
+	for _, draft := range []bool{false, true} {
+		if err := d.handle(t.Context(), NotifierEvent{CouncilID: "offline", DraftOnly: draft}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(db.updateInputs) > 0 {
+		t.Fatal("manual delivery modified")
+	}
+}

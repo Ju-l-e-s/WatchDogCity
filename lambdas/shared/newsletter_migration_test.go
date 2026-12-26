@@ -84,9 +84,24 @@ func mentionsAny(copy string, alternatives ...string) bool {
 func TestNewsletterMigrationReferenceOffline(t *testing.T) {
 	t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://fixture.invalid")
 	var calls []string
-	deps := GeminiDeps{APIKey: "offline-fixture", Model: PDFExtractionModel, FactCheckModel: GeminiFlashModel,
+	t.Setenv("API_COUNCIL_MICRO_USD", "488640")
+	ledger := &testLedger{t, 0, map[string]bool{}}
+	drafted := false
+	deps := GeminiDeps{SaveDraft: func(_ context.Context, raw string) error {
+		if !strings.Contains(raw, "D23-2026_113.pdf") {
+			t.Fatal("missing generated draft")
+		}
+		drafted = true
+		return nil
+	}, Budget: &CouncilBudget{DB: ledger, Table: "test", Council: "C"}, APIKey: "offline-fixture", Model: PDFExtractionModel, FactCheckModel: GeminiFlashModel,
 		HTTPClient: &http.Client{Transport: geminiTransport(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, ":countTokens") {
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"totalTokens":5000}`))}, nil
+			}
 			calls = append(calls, r.URL.Path)
+			if len(calls) == 2 && !drafted {
+				t.Fatal("audit ran before draft storage")
+			}
 			response := `{"supported":true,"issues":[]}`
 			if len(calls) == 1 {
 				response = `{"adopted":[{"source_id":"D23-2026_113.pdf","tag":"Environnement","title":"Financement des plantations","context":"Le conseil approuve la convention de financement des plantations réalisées entre 2024 et 2025. La subvention, plafonnée à 23 792 €, sera versée sur justificatifs.","impact":"","budget":"23 792"}],"tensions":[{"source_id":"D16.pdf","title":"Projet de bail","context":"Le conseil approuve le projet de renouvellement pour neuf ans. Le loyer prévu est de 34 000 € par an.","impact":"","budget":"34 000"}],"briefs":[]}`
@@ -99,7 +114,7 @@ func TestNewsletterMigrationReferenceOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) != 2 || !strings.Contains(calls[0], PDFExtractionModel) || !strings.Contains(calls[1], GeminiFlashModel) {
+	if len(ledger.seen) != 2 || len(calls) != 2 || !strings.Contains(calls[0], PDFExtractionModel) || !strings.Contains(calls[1], GeminiFlashModel) {
 		t.Fatalf("generation and verification models are not independent: %v", calls)
 	}
 	if issues := newsletterReferenceIssues(result); len(issues) != 0 {

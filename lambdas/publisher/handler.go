@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -109,11 +110,57 @@ type DataJSON struct {
 	Councils        []CouncilOutput `json:"councils"`
 }
 
+// This local naming convention is descriptive only. Never filter a manifest
+// or authorize publication based on a filename. Unknown formats keep totals.
+var actFilename = regexp.MustCompile(`(?i)^(D[0-9]+|MOTION)-[0-9]{4}_[0-9]+(-MOTION)?[.]pdf$`)
+
+type ActCoverage struct {
+	Deliberations         int `json:"deliberations"`
+	ExpectedDeliberations int `json:"expected_deliberations"`
+	Motions               int `json:"motions"`
+	ExpectedMotions       int `json:"expected_motions"`
+}
+
+func actCoverage(ids []string, published []DeliberationRecord) *ActCoverage {
+	if !shared.ValidManifest(ids, len(ids)) {
+		return nil
+	}
+	kinds := map[string]bool{}
+	var c ActCoverage
+	for _, id := range ids {
+		parts := actFilename.FindStringSubmatch(id)
+		if parts == nil {
+			return nil
+		}
+		motion := strings.EqualFold(parts[1], "MOTION") || parts[2] != ""
+		kinds[id] = motion
+		if motion {
+			c.ExpectedMotions++
+		} else {
+			c.ExpectedDeliberations++
+		}
+	}
+	for _, row := range published {
+		motion, ok := kinds[row.ID]
+		if !ok {
+			return nil
+		}
+		delete(kinds, row.ID)
+		if motion {
+			c.Motions++
+		} else {
+			c.Deliberations++
+		}
+	}
+	return &c
+}
+
 type CouncilOutput struct {
-	Revision      string `json:"revision,omitempty"`
-	Available     int    `json:"available_pdfs,omitempty"`
-	Expected      int    `json:"expected_pdfs,omitempty"`
-	Partial       bool   `json:"partial,omitempty"`
+	Coverage      *ActCoverage `json:"act_coverage,omitempty"`
+	Revision      string       `json:"revision,omitempty"`
+	Available     int          `json:"available_pdfs,omitempty"`
+	Expected      int          `json:"expected_pdfs,omitempty"`
+	Partial       bool         `json:"partial,omitempty"`
 	site          *shared.SiteApproval
 	validatedAt   string
 	CouncilID     string               `json:"id"`
@@ -156,7 +203,7 @@ type DeliberationOutput struct {
 	TopicTag        string                `json:"topic_tag"`
 	PDFURL          string                `json:"pdf_url"`
 	Summary         string                `json:"summary"`
-	IsSubstantial   bool                  `json:"is_substantial"`
+	IsSubstantial   *bool                 `json:"is_substantial,omitempty"`
 	Acronyms        map[string]string     `json:"acronyms"`
 	AnalysisData    AnalysisData          `json:"analysis_data"`
 	MultipleAmounts bool                  `json:"multiple_amounts,omitempty"`
@@ -255,6 +302,9 @@ func buildDataJSON(ctx context.Context, ddb *dynamodb.Client, councils []Council
 		}
 		if c.TotalPDFs > 0 {
 			co.Expected, co.Available = c.TotalPDFs, len(councilDelibs)
+			if c.Site != nil || c.CompletenessVersion >= 2 {
+				co.Coverage = actCoverage(c.ExpectedPDFIDs, councilDelibs)
+			}
 			co.Partial = (c.Site != nil && !c.Site.Complete) || co.Available != co.Expected || c.Processed != co.Expected
 			if co.Partial {
 				co.Summary = ""
@@ -266,6 +316,10 @@ func buildDataJSON(ctx context.Context, ddb *dynamodb.Client, councils []Council
 			if len(facts) > 0 {
 				pdfHash = d.SourceFacts.PDFSHA256
 			}
+			importance := &d.IsSubstantial
+			if d.SourceFacts != nil && d.SourceFacts.Version == shared.DocumentReviewVersion {
+				importance = nil
+			}
 			co.Deliberations = append(co.Deliberations, DeliberationOutput{
 				ID:              d.ID,
 				EssentialFacts:  facts,
@@ -274,7 +328,7 @@ func buildDataJSON(ctx context.Context, ddb *dynamodb.Client, councils []Council
 				TopicTag:        d.TopicTag,
 				PDFURL:          d.PDFURL,
 				Summary:         d.Summary,
-				IsSubstantial:   d.IsSubstantial,
+				IsSubstantial:   importance,
 				Acronyms:        d.Acronyms,
 				AnalysisData:    d.AnalysisData,
 				MultipleAmounts: d.BudgetImpact == 0 && len(d.BudgetChanges) == 0 && d.SourceFacts.MultipleAmounts(),

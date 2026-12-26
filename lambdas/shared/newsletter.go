@@ -42,6 +42,8 @@ type ColdDeliberation struct {
 
 // GeminiDeps carries the credentials needed to call Gemini.
 type GeminiDeps struct {
+	Budget         *CouncilBudget
+	SaveDraft      func(context.Context, string) error
 	APIKey         string
 	Model          string
 	FactCheckModel string
@@ -352,7 +354,7 @@ func computeColdNewsletterStats(cold []ColdDeliberation) coldNewsletterStats {
 
 	parts := []string{}
 	if nonUnanimousCount > 0 {
-		parts = append(parts, fmt.Sprintf("%d délib. non unanime%s", nonUnanimousCount, plural(nonUnanimousCount)))
+		parts = append(parts, fmt.Sprintf("%d vote%s non unanime%s", nonUnanimousCount, plural(nonUnanimousCount), plural(nonUnanimousCount)))
 		if oppositionCount > 0 {
 			parts = append(parts, fmt.Sprintf("%d avec voix contre", oppositionCount))
 		}
@@ -523,8 +525,8 @@ func buildColdNewsletterPrompt(
 }`)
 
 	sb.WriteString("\n\nCONSIGNES ÉDITORIALES ET LOGIQUES :\n")
-	sb.WriteString("- PRIORITÉ ABSOLUE : Toute délibération avec des votes contre DOIT figurer dans 'tensions'. Une abstention seule peut y figurer seulement si un désaccord est explicitement documenté. Une abstention ne prouve pas qu'un débat a eu lieu.\n")
-	sb.WriteString("- TRAÇABILITÉ : Copie l'ID source de chaque délibération dans source_id. Une délibération ne doit apparaître qu'une seule fois entre les trois sections. N'invente ni ID, ni décision, ni montant.\n")
+	sb.WriteString("- PRIORITÉ ABSOLUE : Tout texte avec des votes contre DOIT figurer dans 'tensions'. Une abstention seule peut y figurer seulement si un désaccord est explicitement documenté. Une abstention ne prouve pas qu'un débat a eu lieu.\n")
+	sb.WriteString("- TRAÇABILITÉ : Chaque document validé, délibération ou motion, doit apparaître exactement une fois parmi les trois sections avec son ID dans source_id. Conserve les rejets et distingue une demande adoptée de sa mise en œuvre. N'invente ni ID, ni décision, ni montant.\n")
 	sb.WriteString("- ORDRE DES DÉCISIONS ADOPTÉES : Classe d'abord les décisions aux conséquences concrètes les plus larges pour les habitants. La première phrase de contexte des décisions mises en avant doit commencer par l'acteur ('Le conseil municipal', 'La ville') et le verbe de sa décision ('approuve', 'attribue', 'autorise', 'adopte'), puis nommer l'objet sans pronom qui renvoie à une phrase précédente. Place l'explication du contexte après cette phrase.\n")
 	sb.WriteString("- SÉLECTION DES SUJETS MIS EN AVANT : La portée pour les habitants détermine aussi le choix entre 'adopted' et 'briefs', pas seulement l'ordre dans 'adopted'. Priorise les décisions qui concernent largement la population ou un service municipal régulier (par exemple le recensement ou les crèches) avant les mesures ponctuelles destinées aux organisateurs d'un événement (par exemple les tarifs des forains d'un carnaval). Si l'espace est limité, garde la décision de portée générale dans 'adopted' et place la mesure événementielle dans 'briefs'. Ne fais pas remonter un sujet événementiel simplement parce qu'il est concret ou facile à résumer.\n")
 	sb.WriteString("- LA DÉCISION / CONCRÈTEMENT : Dans adopted[], 'context' présente ce que le conseil a voté et le contexte utile. 'impact' décrit les effets prévus ou constatés que la source établit. Si la source ne permet pas d'ajouter un effet distinct, laisse 'impact' vide.\n")
@@ -554,7 +556,7 @@ func buildColdNewsletterPrompt(
 	fmt.Fprintf(&sb, "DONNÉES D'ENTRÉE :\n")
 	fmt.Fprintf(&sb, "- council_title : %s\n", councilTitle)
 	fmt.Fprintf(&sb, "- council_date : %s\n", formatDateFR(councilDate))
-	fmt.Fprintf(&sb, "- Nombre total de délibérations ce jour : %d\n", len(cold))
+	fmt.Fprintf(&sb, "- Nombre total de documents attendus (délibérations et motions) : %d\n", len(cold))
 	sb.WriteString("- budget_total : non calculé (flux financiers hétérogènes)\n")
 	fmt.Fprintf(&sb, "- vote_climat : %s\n", stats.voteClimat)
 	fmt.Fprintf(&sb, "- vote_stats : %s\n", stats.voteStats)
@@ -572,7 +574,7 @@ func buildColdNewsletterPrompt(
 		adopted = append(adopted, d)
 	}
 
-	sb.WriteString("\nDÉLIBÉRATIONS AVEC DES VOIX CONTRE OU DES ABSTENTIONS ET UN DÉSACCORD DOCUMENTÉ (A METTRE DANS tensions[]) :\n")
+	sb.WriteString("\nTEXTES AVEC DES VOIX CONTRE OU DES ABSTENTIONS ET UN DÉSACCORD DOCUMENTÉ (A METTRE DANS tensions[]) :\n")
 	for _, d := range tensions {
 		count := func(n *int) string {
 			if n == nil {
@@ -589,7 +591,7 @@ func buildColdNewsletterPrompt(
 		sb.WriteString("(néant)\n")
 	}
 
-	sb.WriteString("\nDÉLIBÉRATIONS À RÉPARTIR ENTRE adopted[] ET briefs[] SELON LEUR PORTÉE :\n")
+	sb.WriteString("\nTEXTES À RÉPARTIR ENTRE adopted[] ET briefs[] SELON LEUR PORTÉE :\n")
 	for _, d := range adopted {
 		fmt.Fprintf(&sb, "- ID: %s\n  Titre: %s\n  Tag: %s | Budget: %s | Note financière: %s | Variations AP/CP: %s\n  Décision votée: %s\n  Résumé: %s\n  Impact: %s\n\n",
 			d.ID, d.Title, d.TopicTag, d.budgetDisplay(), d.BudgetNote, formatBudgetChangesFR(d.BudgetChanges), d.Decision, d.Summary, d.Impacts)
@@ -641,9 +643,7 @@ func GenerateNewsletterParams(
 	cfg := GeminiJSONConfig(deps.Model, genai.ThinkingLevelLow, newsletterSchema, 32768)
 	for attempt := 0; attempt < 3; attempt++ {
 		resp, err := CallGeminiWithRetry(ctx, ObserveGemini("newsletter_write", deps.Model, cfg, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
-			return client.Models.GenerateContent(
-				ctx,
-				deps.Model,
+			return deps.Budget.Generate(ctx, client, "newsletter_write", deps.Model,
 				[]*genai.Content{{
 					Role:  "user",
 					Parts: []*genai.Part{{Text: prompt}},
@@ -657,6 +657,11 @@ func GenerateNewsletterParams(
 		raw, err := GeminiJSONText(resp)
 		if err != nil {
 			return nil, err
+		}
+		if deps.SaveDraft != nil {
+			if err := deps.SaveDraft(ctx, raw); err != nil {
+				return nil, err
+			}
 		}
 		params, err := ParseNewsletterParams(raw)
 		if err == nil {
@@ -677,7 +682,7 @@ func GenerateNewsletterParams(
 			return params, nil
 		}
 		var factErr *NewsletterFactCheckError
-		if attempt == 2 || !errors.As(err, &factErr) || len(factErr.Issues) == 0 {
+		if deps.Budget != nil || attempt == 2 || !errors.As(err, &factErr) || len(factErr.Issues) == 0 {
 			return nil, err
 		}
 		// A content error can be repaired once with precise feedback. Every
@@ -696,6 +701,15 @@ func GenerateNewsletterParams(
 	return nil, fmt.Errorf("newsletter generation exhausted fact-check attempts")
 }
 
+func modifiesDecision(sentence string) bool {
+	for _, actor := range []string{"le conseil ", "le conseil municipal ", "la ville ", "le maire "} {
+		if strings.HasPrefix(sentence, actor+"modifie ") {
+			return true
+		}
+	}
+	return false
+}
+
 // The introduction is assembled from the first sentence of the first two
 // adopted items. Require those sentences to name the decision and its actor,
 // so a background sentence cannot become the newsletter's headline.
@@ -709,7 +723,7 @@ func validateNewsletterIntro(params *NewsletterParams) error {
 		actor := strings.HasPrefix(lower, "le conseil ") || strings.HasPrefix(lower, "la ville ") ||
 			strings.HasPrefix(lower, "le maire ") || strings.HasPrefix(lower, "une subvention ") ||
 			strings.HasPrefix(lower, "un financement ")
-		action := strings.Contains(lower, "approuv") || strings.Contains(lower, "attribu") ||
+		action := modifiesDecision(lower) || strings.Contains(lower, "approuv") || strings.Contains(lower, "attribu") ||
 			strings.Contains(lower, "accord") || strings.Contains(lower, "autoris") ||
 			strings.Contains(lower, "décid") || strings.Contains(lower, "adopt") ||
 			strings.Contains(lower, "vote") || strings.Contains(lower, "met en place") ||
@@ -848,7 +862,7 @@ func deterministicMainIssue(params *NewsletterParams) string {
 		for _, part := range parts {
 			lower := strings.ToLower(strings.TrimSpace(part))
 			if (strings.Contains(lower, "conseil") || strings.Contains(lower, "ville") || strings.Contains(lower, "maire")) &&
-				(strings.Contains(lower, "approuv") || strings.Contains(lower, "attribu") || strings.Contains(lower, "accord") ||
+				(modifiesDecision(lower) || strings.Contains(lower, "approuv") || strings.Contains(lower, "attribu") || strings.Contains(lower, "accord") ||
 					strings.Contains(lower, "autoris") || strings.Contains(lower, "décid") || strings.Contains(lower, "adopt") ||
 					strings.Contains(lower, "vote") || strings.Contains(lower, "met en place")) {
 				selected = strings.TrimSpace(part)

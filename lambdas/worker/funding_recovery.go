@@ -229,7 +229,7 @@ func finishFundingReview(ctx context.Context, original []byte, result *GeminiRes
 		return err
 	}
 	packet := *result.SourceFacts
-	if len(candidate.CriticalFacts) == len(result.CriticalFacts) {
+	if packet.Version == shared.SourceFactsVersion && len(candidate.CriticalFacts) == len(result.CriticalFacts) {
 		packet.ProofStatus = shared.ProofModelReviewed
 		packet.ReviewedPayloadSHA256 = digest(payload)
 	} else {

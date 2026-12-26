@@ -64,7 +64,10 @@ function coverageText(c) {
     if (!c.expected_pdfs) return "";
     const count = Number(c.available_pdfs);
     const status = c.partial ? "Publication partielle" : "Séance complète";
-    return `${status} · ${count} délibération${count > 1 ? "s" : ""} publiée${count > 1 ? "s" : ""} sur ${Number(c.expected_pdfs)}`;
+    const documents = `${status} · Documents ${count}/${Number(c.expected_pdfs)}`;
+    const a = c.act_coverage;
+    if (!a) return documents;
+    return `${documents} · Délibérations ${Number(a.deliberations)}/${Number(a.expected_deliberations)} · Motions ${Number(a.motions)}/${Number(a.expected_motions)}`;
 }
 
 async function init() {
@@ -551,7 +554,7 @@ function render() {
                     const labelText = isConsensus ? "CONSENSUS" : hasNonUnanimousVote ? "VOTES NON UNANIMES" : "DÉCOMPTES INCOMPLETS";
 
                     // Summary stats line
-                    let summaryParts = [`<span class="font-bold text-slate-700">${votedDelibs.length}</span> délibération${votedDelibs.length > 1 ? "s" : ""} votée${votedDelibs.length > 1 ? "s" : ""}`];
+                    let summaryParts = [`<span class="font-bold text-slate-700">${votedDelibs.length}</span> texte${votedDelibs.length > 1 ? "s" : ""} soumis au vote`];
                     if (unanimousDelibs.length > 0) summaryParts.push(`<span class="font-semibold text-emerald-600">${unanimousDelibs.length} unanime${unanimousDelibs.length > 1 ? "s" : ""}</span>`);
                     if (abstentionDelibs.length > 0) summaryParts.push(`<span class="font-semibold text-amber-500">${abstentionDelibs.length} avec abstention${abstentionDelibs.length > 1 ? "s" : ""}</span>`);
                     if (oppositionDelibs.length > 0) summaryParts.push(`<span class="font-semibold text-rose-600">${oppositionDelibs.length} avec voix contre</span>`);

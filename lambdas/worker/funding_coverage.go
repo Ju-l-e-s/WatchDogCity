@@ -79,6 +79,10 @@ func parseFundingFactCheckResponse(raw string, facts []shared.SourceFact) (factC
 }
 
 func validateFundingCoverage(report *factCheckResult, facts []shared.SourceFact) error {
+	return validateScopedCoverage(report, facts, nil, "")
+}
+
+func validateScopedCoverage(report *factCheckResult, facts []shared.SourceFact, scope *grantScope, expense string) error {
 	coverage := report.Funding
 	if coverage == nil || coverage.Applies == nil || coverage.Checks == nil {
 		return fmt.Errorf("%w: missing funding coverage", errFactCheckIncomplete)
@@ -89,7 +93,7 @@ func validateFundingCoverage(report *factCheckResult, facts []shared.SourceFact)
 	if !*coverage.Applies {
 		// A typed subsidy is a reason to require a complete report, not proof
 		// that the candidate's qualification or any particular clause is correct.
-		if len(coverage.Checks) != 0 || slices.ContainsFunc(facts, func(f shared.SourceFact) bool {
+		if expense != "" || len(coverage.Checks) != 0 || slices.ContainsFunc(facts, func(f shared.SourceFact) bool {
 			return f.Money != nil && f.Money.Category == "SUBVENTION"
 		}) {
 			return fmt.Errorf("%w: inconsistent funding applicability", errFactCheckIncomplete)
@@ -108,14 +112,17 @@ func validateFundingCoverage(report *factCheckResult, facts []shared.SourceFact)
 			return fmt.Errorf("%w: unknown or repeated funding category", errFactCheckIncomplete)
 		}
 		seen[row.Category] = true
-		if err := validateFundingCheck(row, report.Findings, facts); err != nil {
+		if scope.accepts(row) {
+			continue
+		}
+		if err := validateFundingCheck(row, report.Findings, facts, scope, expense); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateFundingCheck(row fundingCoverageCheck, findings []factCheckFinding, facts []shared.SourceFact) error {
+func validateFundingCheck(row fundingCoverageCheck, findings []factCheckFinding, facts []shared.SourceFact, scope *grantScope, expense string) error {
 	bad := fmt.Errorf("%w: invalid funding verdict or supporting passage for %s", errFactCheckReview, row.Category)
 	if row.Status != "MATCH" && len(row.Matches) > 0 {
 		return bad
@@ -137,9 +144,31 @@ func validateFundingCheck(row fundingCoverageCheck, findings []factCheckFinding,
 				return bad
 			}
 			f := facts[idx]
-			if row.Category == "DEADLINE" || row.Category == "PAYMENT_MODE" || row.Category == "PREREQUISITES" {
+			if scope != nil {
+				switch row.Category {
+				case "STAGE":
+					if f.Kind != "DECISION" || f.Audience == "EXTRACTION" {
+						return bad
+					}
+				case "PAYMENT_MODE":
+					if !scope.first {
+						return bad
+					}
+				case "PREREQUISITES":
+					if scope.first || f.FinancialFactID != scope.award {
+						return bad
+					}
+				default:
+					return bad
+				}
+			}
+			if scope != nil && scope.first && row.Category == "PAYMENT_MODE" {
+				if f.ID != scope.award || !scope.sameAward(row.Evidence) {
+					return bad
+				}
+			} else if row.Category == "DEADLINE" || row.Category == "PAYMENT_MODE" || row.Category == "PREREQUISITES" {
 				if f.Kind != "CONDITION" || f.Audience == "EXTRACTION" || !slices.ContainsFunc(facts, func(amount shared.SourceFact) bool {
-					return amount.ID == f.FinancialFactID && amount.Money != nil && amount.Money.Category == "SUBVENTION"
+					return amount.ID == f.FinancialFactID && amount.Money != nil && ((expense == "" && amount.Money.Category == "SUBVENTION") || (expense != "" && amount.ID == expense && amount.Money.Category == "DEPENSE" && amount.Money.Role == "PLAFOND"))
 				}) {
 					return bad
 				}

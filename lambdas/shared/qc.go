@@ -199,7 +199,12 @@ func ValidateDeterministic(c CouncilView, delibs []DeliberationView) []Violation
 				Detail: fmt.Sprintf("cannot canonicalize budget_type %q", d.BudgetType),
 			})
 		}
-		if _, ok := MatchClimateImpact(d.ClimateImpact); !ok {
+		v3 := d.SourceFacts != nil && d.SourceFacts.Version == DocumentReviewVersion
+		_, climateValid := MatchClimateImpact(d.ClimateImpact)
+		if v3 {
+			climateValid = d.SourceFacts.Reviewed() && d.ClimateImpact == "" && !d.IsSubstantial
+		}
+		if !climateValid {
 			viols = append(viols, Violation{
 				Rule: "D1_ENUM_CLIMATE_IMPACT", Severity: SeverityHigh,
 				DeliberationID: id, Field: "climate_impact",
@@ -419,7 +424,7 @@ func ValidateStatistical(c CouncilView, delibs []DeliberationView, base Baseline
 	if c.TotalPdfs <= 0 || c.ProcessedPdfs != c.TotalPdfs || int64(n) != c.TotalPdfs {
 		viols = append(viols, Violation{
 			Rule: "S7_INCOMPLETE_COUNCIL", Severity: SeverityHigh,
-			Detail: fmt.Sprintf("total_pdfs=%d processed_pdfs=%d deliberations=%d", c.TotalPdfs, c.ProcessedPdfs, n),
+			Detail: fmt.Sprintf("total_pdfs=%d processed_pdfs=%d documents=%d", c.TotalPdfs, c.ProcessedPdfs, n),
 		})
 	}
 
@@ -437,7 +442,7 @@ func ValidateStatistical(c CouncilView, delibs []DeliberationView, base Baseline
 		if len(c.ExpectedPDFIDs) != n || int64(len(c.ExpectedPDFIDs)) != c.TotalPdfs {
 			viols = append(viols, Violation{
 				Rule: "S8_PDF_MANIFEST_MISMATCH", Severity: SeverityHigh,
-				Detail: fmt.Sprintf("expected_pdf_ids=%d deliberations=%d total_pdfs=%d", len(c.ExpectedPDFIDs), n, c.TotalPdfs),
+				Detail: fmt.Sprintf("expected_pdf_ids=%d documents=%d total_pdfs=%d", len(c.ExpectedPDFIDs), n, c.TotalPdfs),
 			})
 		}
 		seen := make(map[string]bool, n)
@@ -498,7 +503,7 @@ func ValidateStatistical(c CouncilView, delibs []DeliberationView, base Baseline
 	if neantRate > cfg.NeantRateCeiling {
 		viols = append(viols, Violation{
 			Rule: "S2_NEANT_CEILING", Severity: SeverityHigh,
-			Detail: fmt.Sprintf("Néant rate=%.2f exceeds ceiling=%.2f (%d/%d deliberations)",
+			Detail: fmt.Sprintf("Néant rate=%.2f exceeds ceiling=%.2f (%d/%d documents)",
 				neantRate, cfg.NeantRateCeiling, neantCount, n),
 		})
 	}
@@ -526,7 +531,7 @@ func ValidateStatistical(c CouncilView, delibs []DeliberationView, base Baseline
 			for tag := range tagCounts {
 				viols = append(viols, Violation{
 					Rule: "S4_TAG_COLLAPSE", Severity: SeverityWarn,
-					Detail: fmt.Sprintf("all %d deliberations share topic_tag=%q", n, tag),
+					Detail: fmt.Sprintf("all %d documents share topic_tag=%q", n, tag),
 				})
 			}
 		}

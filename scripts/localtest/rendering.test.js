@@ -38,3 +38,10 @@ test('distinct limits, counts and actual changes stay distinct on screen', () =>
     const cp = render({ budget_changes: [{ direction: 'BAISSE', scope: 'CP', amount: 200000, period: '2026' }] });
     assert.match(cp, /2026 .*baisse de <strong>200\s000 €<\/strong>/);
 });
+
+test('coverage distinguishes motions and retains totals for unknown manifests', () => {
+    const c = { partial: true, available_pdfs: 22, expected_pdfs: 27 };
+    assert.equal(app.coverageText(c), 'Publication partielle · Documents 22/27');
+    c.act_coverage = { deliberations: 20, expected_deliberations: 25, motions: 2, expected_motions: 2 };
+    assert.equal(app.coverageText(c), 'Publication partielle · Documents 22/27 · Délibérations 20/25 · Motions 2/2');
+});

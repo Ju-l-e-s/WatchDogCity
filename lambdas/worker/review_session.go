@@ -17,15 +17,22 @@ import (
 // Only the private item expires. The lease, attempts and repair reservation
 // live on the council, including after DynamoDB has deleted this item.
 type pdfSession struct {
-	db        DynamoDBAPI
-	msg       SQSPayload
-	key       map[string]types.AttributeValue
-	expires   int64
-	PDFSHA256 string
-	Calls     []pdfReply
-	Repair    *factCheckFinding
-	Corrected json.RawMessage `json:",omitempty"`
-	Added     []shared.SourceFact
+	authorized bool // invocation only
+	policy     string
+	origin     string
+	sol        bool
+	Sol        []solReceipt `json:",omitempty"`
+	inventory  []sourcePage // invocation only, never persisted or sent
+	document   bool         // selected locally, never by SQS or a stored response
+	db         DynamoDBAPI
+	msg        SQSPayload
+	key        map[string]types.AttributeValue
+	expires    int64
+	PDFSHA256  string
+	Calls      []pdfReply
+	Repair     *factCheckFinding
+	Corrected  json.RawMessage `json:",omitempty"`
+	Added      []shared.SourceFact
 }
 
 type pdfReply struct {
@@ -134,7 +141,11 @@ func (s *pdfSession) generate(ctx context.Context, client *genai.Client, stage, 
 				text = append(text, part.Text)
 			}
 		}
-		data, err := json.Marshal([]any{shared.SourceFactsVersion, s.PDFSHA256, model, stage, cfg, text})
+		version := shared.SourceFactsVersion
+		if s.document {
+			version = shared.DocumentReviewVersion
+		}
+		data, err := json.Marshal([]any{version, s.PDFSHA256, model, stage, cfg, text})
 		if err != nil {
 			return nil, err
 		}
@@ -165,10 +176,10 @@ func (s *pdfSession) generate(ctx context.Context, client *genai.Client, stage, 
 		}
 	}
 	call := shared.ObserveGemini(stage, model, cfg, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
-		return client.Models.GenerateContent(ctx, model, contents, cfg)
+		return s.budget().Generate(ctx, client, stage, model, contents, cfg)
 	})
 	attempts := 2
-	if stage == "pdf_repair" || (s != nil && s.msg.continuation != "") {
+	if stage == "pdf_repair" || (s != nil && (s.msg.continuation != "" || (s.document && stage == "pdf_verify"))) {
 		attempts = 1
 	}
 	resp, err := shared.CallGeminiWithRetry(ctx, call, attempts)

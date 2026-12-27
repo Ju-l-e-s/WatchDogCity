@@ -1,6 +1,7 @@
 import json
 from datetime import date
 import os
+import re
 from pathlib import Path
 from aws_cdk import (
     Stack, Duration, RemovalPolicy, CfnOutput,
@@ -150,6 +151,15 @@ class WatchdogStack(Stack):
         if document_scope and (not api_limit.isascii() or not api_limit.isdecimal() or not 1 <= int(api_limit) <= 5_000_000):
             raise ValueError("A valid API_COUNCIL_MICRO_USD is required for document processing")
 
+        sol_env = {}
+        if document_scope:
+            version = os.environ.get("OPENAI_SECRET_VERSION", "")
+            if not re.fullmatch(r"[A-Za-z0-9-]{32,64}", version):
+                raise ValueError("OPENAI_SECRET_VERSION must identify the provisioned Sol secret version")
+            sol_env["OPENAI_API_KEY"] = (
+                "{{resolve:secretsmanager:watchdogcity-openai-api:SecretString:::" + version + "}}"
+            )
+
         # ── Lambda common config ──────────────────────────────────────────
         council_data_env = {
             "COUNCILS_TABLE": councils_table.table_name,
@@ -194,7 +204,7 @@ class WatchdogStack(Stack):
                 "DOCUMENT_AUTHORIZATION": "council",
                 "DOCUMENT_API_COUNCIL": document_scope,
                 "DOCUMENT_FOOTER_SHA256": os.environ.get("DOCUMENT_FOOTER_SHA256", ""),
-                **({"OPENAI_API_KEY": "{{resolve:secretsmanager:watchdogcity-openai-api:SecretString}}"} if document_scope else {}),
+                **sol_env,
                 "API_COUNCIL_MICRO_USD": api_limit,
                 "GEMINI_MODEL": worker_model,
                 "GEMINI_FACT_CHECK_MODEL": pdf_fact_check_model,

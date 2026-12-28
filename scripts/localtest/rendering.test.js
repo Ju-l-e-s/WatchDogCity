@@ -45,3 +45,9 @@ test('coverage distinguishes motions and retains totals for unknown manifests', 
     c.act_coverage = { deliberations: 20, expected_deliberations: 25, motions: 2, expected_motions: 2 };
     assert.equal(app.coverageText(c), 'Publication partielle · Documents 22/27 · Délibérations 20/25 · Motions 2/2');
 });
+
+test('undocumented impacts stay hidden, documented exclusions stay visible', () => {
+    const row = impacts => render({ analysis_data: { decision: 'Projet communal', impacts } });
+    assert.doesNotMatch(row('Néant'), /Impacts concrets|Néant/);
+    assert.match(row('Le tarif des familles reste inchangé.'), /Impacts concrets.*tarif des familles reste inchangé/s);
+});

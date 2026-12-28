@@ -35,7 +35,7 @@ func linkGrantSignature(ctx context.Context, pdf []byte, r *GeminiResult) {
 			}
 			award = f
 		}
-		if f.Kind == "CONDITION" && f.FinancialFactID == "" && f.Status == "CONDITIONNEL" && grantSignature.MatchString(canonicalQuote(f.Evidence.Excerpt)) {
+		if f.Kind == "CONDITION" && f.FinancialFactID == "" && (f.Status == "" || f.Status == "CONDITIONNEL") && grantSignature.MatchString(canonicalQuote(f.Evidence.Excerpt)) {
 			if condition != nil {
 				return
 			}

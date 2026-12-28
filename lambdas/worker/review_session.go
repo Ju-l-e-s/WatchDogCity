@@ -18,9 +18,7 @@ import (
 // live on the council, including after DynamoDB has deleted this item.
 type pdfSession struct {
 	authorized bool // invocation only
-	policy     string
 	origin     string
-	sol        bool
 	Sol        []solReceipt `json:",omitempty"`
 	inventory  []sourcePage // invocation only, never persisted or sent
 	document   bool         // selected locally, never by SQS or a stored response
@@ -31,6 +29,7 @@ type pdfSession struct {
 	PDFSHA256  string
 	Calls      []pdfReply
 	Repair     *factCheckFinding
+	RevisionOf string          `json:",omitempty"`
 	Corrected  json.RawMessage `json:",omitempty"`
 	Added      []shared.SourceFact
 }

@@ -12,10 +12,9 @@ import (
 )
 
 type sourcePage struct {
-	text         string
-	visual       bool
-	vote         *sourceVote
-	footerImages []string // local only, in page object order
+	text   string
+	visual bool
+	vote   *sourceVote
 }
 
 type sourceVote struct {
@@ -112,13 +111,6 @@ func (s *pdfSession) indexDocument(ctx context.Context, data []byte) error {
 	s.PDFSHA256, s.inventory = sum, pages
 	return nil
 }
-
-const inventoryInstructions = `
-Une motion peut demander une mesure à une autre autorité. Distingue l’adoption de la motion, sa transmission décidée et l’effet demandé. Si le texte est rejeté, indique le rejet dans decision et summary, et dans un fait BRIEF CONSTATE citant le résultat imprimé. Conserve les mesures proposées au stade PROPOSE. Une simulation ou une demande ne crée pas de recette ni de dépense votée. N'invente aucun effet matériel.
-Pour les votes, distingue les non-participations des abstentions. Conserve dans des faits publics sans noms de particuliers les exceptions par périmètre et leur preuve sur chaque page pertinente.
-Pour un tableau de répartition par bénéficiaire, conserve chaque exercice (period) avec un TOTAL et ses COMPOSANTE reliées par total_of. Dans chaque preuve de ligne, cell reprend le libellé et excerpt le libellé suivi du montant exact. Ne rapproche pas des identités incertaines. Si un libellé change, relève pour les deux années le sous-total imprimé de sa fonction comme TOTAL (cell "Total Fonction N", total_of renvoyant aux mêmes composantes du total général dans cette fonction). Signale par un fait DISCREPANCY INCERTAIN BRIEF citant le libellé récent sur sa page : "Fonction N – « ancien libellé » en AAAA et « nouveau libellé » en BBBB. Identité commune non établie."
-Sépare le plafond, les aides sollicitées et le coût net CONDITIONNEL. Pour un premier versement, distingue la référence CONSTATE et la part ADOPTE (basis "premier versement"). Cite intégralement les articles et clauses concernés.
-Pour une convention de prestation, relève l’effectif et les limites du service, les obligations de continuité, le renouvellement, les échéances de suivi et les conditions de révision. Ventile le coût prévisionnel indépendamment du plan de financement. Identifie le bénéficiaire direct de chaque aide. Lie les conditions de paiement à la dépense de la collectivité, jamais à une recette sollicitée. Garde dès la brève les effectifs déterminants et les réserves au vote publié.`
 
 var exceptionCue = regexp.MustCompile(`(?i)\b(?:ne participe(?:nt|ront|ra)? pas au vote|ne (?:prend|prennent) pas part au vote|non[- ]participations?|n'(?:a|ont) pas pris part au vote)`)
 var exceptionCount = regexp.MustCompile(`(?i)(?:\b([0-9]+) non[- ]participations?\b|\bne participe(?:nt)? pas au vote *:? *([0-9]+)\b)`)
@@ -284,10 +276,13 @@ func checkRejection(pages []sourcePage, page int, r *shared.PDFResult) error {
 	}
 	proved := false
 	for _, f := range r.CriticalFacts {
+		if f.Money != nil && f.Money.Category == "SUBVENTION" && f.Status != "PROPOSE" {
+			return inventoryHold("rejected grant must remain proposed")
+		}
 		if f.Kind == "DECISION" && f.Status == "ADOPTE" {
 			return inventoryHold("rejected proposal marked adopted")
 		}
-		if f.Audience == "BRIEF" && f.Evidence.Page == page && printedRejection.MatchString(f.Evidence.Excerpt) &&
+		if f.Kind == "DECISION" && f.Status == "CONSTATE" && f.Audience == "BRIEF" && f.Evidence.Page == page && printedRejection.MatchString(f.Evidence.Excerpt) &&
 			anchoredIn(pages, f.Evidence) && rejectionWord.MatchString(f.Label) {
 			proved = true
 		}
@@ -477,7 +472,7 @@ func scheduledExpense(pages []sourcePage, facts []shared.SourceFact) (string, er
 		} // Unknown structure stays with full semantic review.
 		var start, end string
 		for _, f := range facts {
-			if f.Kind != "CONDITION" || f.Status != "CONDITIONNEL" || f.Audience == "EXTRACTION" || f.Evidence.Page != i+1 || !anchoredIn(pages, f.Evidence) {
+			if f.Kind != "CONDITION" || (f.Status != "" && f.Status != "CONDITIONNEL") || f.Audience == "EXTRACTION" || f.Evidence.Page != i+1 || !anchoredIn(pages, f.Evidence) {
 				continue
 			}
 			q, label := canonicalQuote(f.Evidence.Excerpt), strings.ToLower(canonicalQuote(f.Label))

@@ -2069,3 +2069,135 @@ Paquet exact, réserve, reçus et verdict archivés en privé sous `2026-12-14-s
 ## 49. Préparation de la mise en production
 
 Gemini pour l’extraction, Sol systématique pour la revue. L’Orchestrator fige les empreintes avant mise en file et le Worker vérifie la portée autorisée, les octets et la confidentialité avant les précomptages. Le Validator conserve le brouillon privé avant ses contrôles. La présence d’une signature officielle ne crée pas d’interdiction générale. L’activation attend la validation de la nécessité et des comptes fournisseurs, puis un essai prospectif autorisé. [PR proposée, politique, budget du pilote et retour arrière](DOCUMENT_RELIABILITY_RELEASE.md).
+
+## 50. Pilote AWS isolé du 16 novembre 2026
+
+PR 24, modifications locales. L’identification HTTP de WatchDogCity corrige le 403 de l’Orchestrator. Manifeste automatique et votes PDFium vérifiés sur 11 délibérations et une motion. Plus de liste d’images autorisées. Le filtre commun vise les informations manifestement privées du texte, sans garantir la détection dans les images. Les contrôles de preuve et d’intégrité restent actifs.
+
+**Résultat réel : 0/11 délibérations, 0/1 motion.** 12/12 passent la confidentialité. D04 (77 pages) dépasse la bande Gemini de 40 000 entrées avec marge. Les 11 extractions concordent avec les votes imprimés pour les nombres renseignés. D11 rejette bien les 5 000 € proposés, sans dépense adoptée. D01 (cotisation classée tarif), D09 et D10 (variations) sont retenues avant Sol. Sur huit revues, Sol marque 32 faits confirmés et 14 contestés. Ses 89 constats incluent des répétitions et des détails secondaires. Exemples matériels : estimation présentée comme réalisée (D07), rejet qualifié d’incertain (D11). Le prompt impose une formule de consensus non prouvée (seul constat D08). Pour D03 et la motion le Worker rejette aussi un champ « brief » hors contrat. Aucune approbation native. Validator sans ligne admissible, ni site ni newsletter. Redélivrance de la motion retenue sans nouvelle réservation.
+
+**Coût cumulé.** 71 029/13 710 tokens Gemini et 74 860/32 460 Sol, entrée/sortie. Estimation Standard 0,529904 USD hors taxes, réservations 1,341232 sur 2,50. Deux précomptages Sol 401 dus à une collision de variables du banc, puis correction du filtre de caractères PDFium. Les quatre premiers reçus Gemini et réservations ont été restaurés sans rachat ni approbation importée. Conflit DynamoDB en parallèle, exécution finale en série. Worker jusqu’à 76,45 s et 557 Mio sur la dernière passe, 644 Mio toutes passes. AWS estimé < 0,02 USD. Ressources supprimées. Production bloquée. Corriger hors ligne les contradictions extraction/revue avant tout nouvel essai.
+
+## 51. Contrat simplifié et rejeu hors ligne
+
+**Novembre.** Les 12 PDF relus depuis la mairie correspondent aux empreintes privées. PDFium retrouve les 12 votes. Onze extractions archivées adaptées en mémoire au schéma réduit, huit avis Sol relus comme contre-exemples. Aucun reçu transférable. Avant et après, **0 admission réelle sur 11 délibérations et 1 motion**. Huit candidats atteignent la frontière de revue dans chaque cas. D09 y arrive désormais, D11 est arrêtée plus tôt. Les deux erreurs de chemin `brief` disparaissent. Les 89 constats (64 omissions alléguées, 16 assertions non étayées, 5 ambiguïtés, 4 contradictions) forment 86 groupes par fait et preuve, sans retrait de veto.
+
+**Contrat.** Même critère de matérialité pour Gemini et Sol. Une brève doit être intelligible seule, sans recopier la fiche. Une imputation, une formalité ou une précision déjà présente ailleurs ne manque pas nécessairement. Toute assertion reste vérifiable. Go projette note, mouvements AP/CP explicites et désaccords documentés avant revue. Les votes ne prouvent aucun consensus. Les contrôles de paiement ne s'appliquent pas à une aide dont le rejet est établi. En v3, la revue Sol et la localisation des preuves de transfert remplacent le second passage hérité qui pouvait adresser un identifiant Sol à Gemini.
+
+| Documents | Résultat et limites |
+|---|---|
+| D08 | Seule objection supprimée à la source, la formule de consensus imposée. **Une simulation Worker** avec avis favorable fictif sur ce changement. Aucun Validator réel. |
+| D01, D09, D10 | Cotisation de 500 € classée prix unitaire, totaux de section absents malgré le virement de 410 000 €, variations confondues avec comparaisons. Pour D10, distinguer les −1,2 M€ imprimés des −1,7 M€ calculés sans corriger la source. |
+| D02, D03, D05, D06 | Plafond proportionnel qualifié de forfait, stationnement étendu à la circulation, signature non prouvée, recours conditionnel à des contractuels omis. |
+| D07, D11, motion | Environ 1 438 logements présentés comme réalisés, rejet explicite des 5 000 € qualifié d’incertain, attaque unique mise au pluriel. |
+| D04 | 77 pages, aucune extraction archivée. PDF entier ou retenue explicite. Précompte avec marge, seconde bande Gemini limitée à 120 000 entrées pour l’extraction, Sol limité à 200 000. Plafond de séance inchangé. Adéquation réelle inconnue. |
+
+**Tests et suite.** Worker avec et sans PDFium, régressions historiques dont AP/CP et financement D23, shared, Validator, Publisher et compilation ARM64 réussis. Dépense 0 USD. Prochain essai proposé sur D08, D11 et D09, trois extractions et trois revues neuves sans reprise. Au plus **0,62 USD API** si Gemini reste dans la bande 40 000 et Sol sous 15 000 entrées par acte (3 × 0,20542 USD, tarifs du §50). Arrêt avant dépassement. D04 séparément, jusqu’à 0,69192 USD après précomptes. Hors AWS et taxes. Aucun gain d’admission démontré avant nouvelle revue.
+
+## 52. Revue réelle de trois actes de novembre
+
+AWS isolé, contrat §51, manifeste des 12 actes conservé et trois PDF conformes aux empreintes. **0/3 admis.** Sans ligne admissible, le Validator en mode site a refusé les compteurs. Le Publisher lancé séparément a produit une liste vide dans le bucket privé. Contrôle négatif uniquement.
+
+| Acte | Confrontation aux sources | USD estimés |
+|---|---|---:|
+| D08 | Article 21578, cinq ans et 38 voix pour corrects. Sol refuse le zéro abstention répété dans le libellé malgré le compteur normalisé à null. Le PDF ne donne pas ce compteur. | 0,0497825 |
+| D11 | Rejet des 5 000 € par 30 voix contre et 9 pour, sans dépense adoptée. Citation exacte mais statut INCERTAIN, retenue avant Sol. | 0,0037519 |
+| D09 | Adoption 30 pour et 9 contre. Sol détecte les omissions de −1 102 550,42 € en investissement, +233 364,06 € en fonctionnement et du virement de 410 000 €. L’appartenance politique des votants favorables n’est pas établie. | 0,0550996 |
+
+Trois extractions Gemini et deux revues Sol sans reprise. **0,108634 USD** estimés sur usages, écritures de cache incluses, hors taxes et AWS. Réservations cumulées de 0,429765 USD sur 0,62. Corps des réponses, précomptes, usages et verdicts archivés en privé avec empreintes. Aucune modification du contrat. La publication autonome reste bloquée.
+
+## 53. Un fait, plusieurs rendus
+
+**Comparaison hors ligne, aucune nouvelle admission.** Les 12 PDF correspondent aux empreintes du §50. Le [test comparatif](../lambdas/worker/canonical_test.go) adapte en mémoire les 14 extractions des §50 et 52, appelle les contrôles du Worker et s’arrête à la requête Sol. Aucun avis favorable importé. Les 10 avis négatifs archivés restent bloquants sur leurs candidats d’origine.
+
+| Mesure | §51 | Variante minimale |
+|---|---:|---:|
+| Extractions arrivant à la revue | 10/14 | 12/14 |
+| Actes distincts arrivant à la revue | 7/11 délibérations + 1/1 motion | 8/11 + 1/1 |
+| JSON d’extraction réencodé, octets | 40 182 | 18 259 |
+| Texte des requêtes Sol communes, hors PDF et schéma, octets | 124 017 | 117 505 |
+
+Le gain porte surtout sur la sortie Gemini (−55 % en octets, −5 % sur le texte Sol). Aucune économie facturée démontrée. Le premier essai sans lien au principal perdait deux indicateurs. Variante écartée. D01 reste retenue (tarif), D10 aussi (comparaison incompatible), D04 n’a aucune extraction. D08 ne répète plus les zéros absents. Seule D11 franchit un seuil supplémentaire. Son rejet est certain, le rôle de redistribution de l’intermédiaire manque encore. D09 perd l’attribution politique injustifiée, mais les trois omissions financières subsistent. Seule la citation du virement est continue. Les deux totaux juxtaposent des cellules disjointes. Exiger une preuve par cellule avec page, ligne, colonne et montant signé puis une confrontation visuelle par Sol. Aucun rapprochement sur le chiffre seul.
+
+**Contrat proposé, testé hors production.** Gemini fournit le thème, les faits `SourceFact` et, si nécessaire, le lien au principal (identifiant et sens municipal). Un libellé porte le sens et les réserves, les champs typés portent les valeurs. PDFium lit une table cohérente et le résultat imprimé. Adoption, rejet et incertitude sont distincts du stade de chaque opération. Une proposition rejetée n’engage aucune dépense. Sans résultat certain, retenue. Compteur absent = null, zéro uniquement si imprimé. Go prépare les rendus avant revue, puis publie uniquement les mêmes octets approuvés. Garder les contrôles financiers, les conditions, les annexes, la couverture par fait et le lien au PDF. Supprimer la prose indépendante et les listes de champs à recopier lors du raccordement.
+
+**Reprise.** Un seul lot atomique de 1 à 5 faits sourcés proposés dans les constats bloquants de Sol. Ajout ou remplacement ciblé, aucune suppression, aucun changement de vote. Refuser toute correction incomplète, ambiguë, sans ancrage ou contradictoire. Reprojeter, contrôler, enregistrer la révision puis exiger une nouvelle revue complète sans avis antérieur. Un second refus reste définitif. Simulation de correction d’un paiement indu et d’une condition omise, rejet du reçu périmé. Le Worker réserve désormais séparément cette seconde revue pour les ajouts financiers déjà pris en charge, une seule fois sous le plafond commun. La projection minimale et les propositions générales restent dans les tests. Avant essai, raccorder le schéma commun aux deux requêtes, remplacer la consigne interdisant toute correction, persister le lot avec sa révision et vérifier sa reprise après interruption.
+
+**Un seul essai décisionnel après raccordement et autorisation.** Rejouer en AWS isolé le manifeste complet de novembre, sans ancien reçu. 12 extractions et 12 revues au plus, puis jusqu’à 3 nouvelles revues distinctes selon le solde. Précompter et réserver avant chaque appel, protéger la part newsletter. Exemple avec 11 actes courts (Gemini 40 k, Sol ≤15 k), un long (120 k et 200 k), trois reprises courtes, rédaction et audit : 11 × 0,20542 + 0,69192 + 3 × 0,17294 + 0,48864 = **3,959 USD** de réservations maximales, hors AWS et taxes. Plafonds proposés de 4 USD API et 0,20 USD AWS. Arrêt avant dépassement, incident de confidentialité ou erreur critique admise. Décision favorable uniquement avec 11/11 délibérations et 1/1 motion vérifiées contre les PDF, aucune erreur ou omission matérielle, Validator APPROVED, site privé conforme, lettre auditée, redélivrance sans doublon ni nouvelle dépense. Aucun envoi. Dépense du §53 nulle.
+
+## 54. Pilote canonique du 16 novembre
+
+**Mise en production déconseillée.** Contrat §53 raccordé au Worker v3 Sol, projection Go depuis les faits Gemini et le vote PDFium. Une révision est reconstruite depuis le reçu négatif et liée au contenu projeté. Seule une nouvelle revue complète peut la valider. Tests locaux réussis, dont interruption avant écriture finale (simulation, 1 extraction et 2 revues), compilation ARM64.
+
+AWS isolé, critères figés. Manifeste et votes 12/12, extractions réelles 12/12, revues Sol 4/12. **0/11 délibérations et 0/1 motion admises**, comme au §50. Aucun lot de corrections admissible. Validator sans ligne, Publisher privé vide avec erreur de séance absente. Aucun rendu public à évaluer, aucune newsletter ni redélivrance positive réelle.
+
+- Sept actes bloqués avant Sol sur un statut ADOPTE fourni pour DECISION malgré la consigne. D10 manque le statut d’une DATE. Le même champ facultatif impose deux obligations opposées. D09 contient les deux soldes signés, sans le virement de 410 000 €.
+- D01, D06 et D11 ont des décomptes exacts mais une preuve générée qui cite l’issue sous le tableau au lieu des cellules. D06 et D11 assimilent aussi le vote à un désaccord. D11 omet la redistribution. D04 franchit la limite d’entrée (77 pages, 137,5 s), mais 19 constats dépassent la reprise bornée, dont des conditions d’accès différentes selon la crèche. 13 faits confirmés sur 20 soumis, aucune approbation par défaut.
+- Priorité hors ligne aux preuves distinctes du résultat et des compteurs, puis au statut déduit pour les seuls faits qui le permettent. Conserver les blocages matériels et rejouer les reçus privés avant toute nouvelle dépense.
+
+32 réponses et précomptages archivés avec sommes de contrôle, dossier privé 2026-11-16-s54-20261227225112. Gemini 82 940/8 347 tokens, Sol 160 229/20 378. Estimation prudente **0,64814 USD** sans réduction de lecture du cache, **1,233213 USD réservés** sur 4. AWS 311,347 Gio·s facturées, pic 729/1 024 Mio, estimation < 0,02 USD hors offre gratuite. Ressources temporaires supprimées.
+
+## 55. Régressions hors ligne du contrat canonique
+
+**Aucune nouvelle admission.** Rejeu des archives privées §50–54 vérifiées par empreinte. Les 14 refus Sol restent bloquants. Les 12 extractions du §54 passent la projection et la validation de forme sur inventaires simulés, sans preuve documentaire. Quatre originaux disponibles localement et identiques par SHA-256 (D04, D09, D10, D11). Avec ces PDF, 4/4 candidats du §54 atteignent la frontière de revue, contre 2/4 lors du pilote. Sur les neuf versions disponibles pour ces quatre PDF, 8/9 y arrivent. L’ancienne comparaison financière D10 du §50 reste incompatible. Aucun reçu réaffecté.
+
+Le Worker sépare résultat imprimé et cellules de vote, écarte les décomptes assimilés à des positions politiques et déduit les statuts documentés. Les mouvements internes restent hors flux principal. La ligne 023 du tableau à total unique rétablit le virement de 410 000 € de D09 avant revue. Sur les propositions Sol, 11 ajouts D04 et 2 D11 passent isolément les contrôles de correction. Les deux lots réels restent refusés. Une correction exige toujours une nouvelle revue complète.
+
+**Simulation positive** sur une fiche synthétique corrigée après refus, reprise et redélivrance. Même ligne DynamoDB simulée du Worker au Validator, approbation du site et rendu Publisher, rédaction et audit de lettre simulés avec preuve contrôlée. Les contrôles Go réels restent actifs. La projection systématique de « Néant » bloquait toute séance. Elle reprend désormais les effets publics attestés de CIVIC_SCOPE. Aucune des 12 extractions archivées n’en fournit. Le seuil S2 inchangé bloque donc encore la séance simulée. Pas de feu vert pour la production.
+
+Tests Go Worker avec et sans PDFium, shared, Validator, Publisher et compilation ARM64 réussis. TestArchiveComparison utilise WDC_OFFLINE_REPLAY (racine privée des archives) et WDC_OFFLINE_PDF (originaux locaux). Dépense nulle.
+
+## 56. Alertes et rendu hors ligne
+
+S2 passe en alerte. S3 et S4 l’étaient déjà, mais toute alerte invalidait la lettre même après approbation. Ces trois distributions ne prouvent aucune erreur individuelle et n’invalident plus la lettre initiale ou régénérée. S5 et S6 restent des garde-fous sur les montants extrêmes et les voix. D9, D10, D11, complétude, preuves et audit maintenus. IMPACT porte l’effet ciblé ou l’exclusion expressément documentée, CIVIC_SCOPE la portée générale. « Néant » reste masqué et ne prouve aucune absence. Une extraction invalide ou un effet non résolu reste bloquant.
+
+D02 et D07 retrouvés dans Git. Six originaux conformes aux empreintes, six candidats §54 prêts pour revue (12/13 versions toutes archives). D01, D03, D05, D06, D08 et la motion manquent hors ligne. Forme seule vérifiée sur les douze. Les 14 refus restent bloquants, aucune nouvelle admission.
+
+D04 présente 15 ajouts pour une limite de cinq, dont trois FINANCE sans montant et une citation non localisée, plus quatre ambiguïtés REVIEW. D11 présente deux ajouts recevables mais quatre contestations non résolues, dont le résultat dérivé, le stade de la proposition, un désaccord déduit des voix et le vote sans correction. Aucun lot partiel accepté.
+
+Tests Go et PDFium réussis, contrôles du rendu web et HTML de la lettre inclus sur données synthétiques avec revues simulées. Aucun appel externe. Pas de nouvel essai recommandé avant le rejeu des six sources manquantes.
+
+## 57. Rejeu du corpus complet de novembre
+
+Les six PDF téléchargés depuis la mairie correspondent aux empreintes du pilote. Les douze originaux sont archivés sous `2026-11-16-originals` dans le dossier privé, avec `pins.json` et `SHA256SUMS`. Rejeu PDFium des 26 extractions réelles et des 14 refus. Les 12 candidats du §54 atteignent la frontière de revue. Toutes versions confondues, 25/26 y arrivent. La comparaison financière D10 du §50 demeure bloquée. Aucun reçu ancien réaffecté. Zéro nouvelle admission.
+
+La borne de correction passe de 5 à 16 faits par révision, toujours sous le plafond de 100 faits et avec une seule nouvelle revue intégrale. Les 11 propositions D04 recevables isolément passent aussi ensemble en contre-épreuve. Le lot complet reste bloqué par trois FINANCE sans montant, une citation non localisée et quatre incertitudes. D11 reste bloquée malgré deux ajouts recevables. Le prompt clarifie le stade PROPOSE après rejet et demande de signaler un défaut de résultat ou de vote dérivé sans proposer de remplacer ces faits par du texte. Les refus archivés et les protections du vote sont conservés.
+
+La simulation Worker → Validator → Publisher et la lettre HTML contrôlent le texte corrigé, les impacts et le rejet d'une preuve périmée. Les tests de rendu navigateur passent. Le rejeu des vrais PDF s'arrête à la frontière de revue et ne publie aucun contenu.
+
+**Verdict.** Un essai ciblé D04 et D11 est justifié, la mise en production reste prématurée. Sur autorisation distincte, isoler les deux actes et préserver le manifeste complet pour exclure toute lettre de séance tronquée. Deux extractions Gemini, deux revues Sol et au plus une revue par correction intégrale persistée et sourcée. Aucune autre tentative. Aux tarifs et règles de réserve des §54 et 56, prévoir 0,08896 USD d’extraction et 1,36676 USD de revues avec précomptes Sol bornés à 150 000 et 15 000 tokens respectivement. Plafonds proposés de 1,50 USD API et 0,05 USD AWS, à reconfirmer avant émission. Comparer les votes, le rejet et les omissions matérielles aux PDF. Archiver les verdicts, coûts et rendus du site isolé. Arrêter en cas de dépassement prévisionnel, d’incompatibilité systémique ou d’erreur matérielle admise. Aucune dépense pour ce rejeu.
+
+## 58. Pilote ciblé D08 et D11
+
+Contrat §57 figé. Manifeste de 12 actes et empreintes conformes. Deux extractions Gemini, une revue Sol et aucune reprise. **0/2 admission réelle.**
+
+- D08. L’article 21578 et les cinq ans d’amortissement concordent avec l’acte. Le Worker refuse avant Sol un fait CONDITION dont le statut manque. Le vote source est de 38 voix pour.
+- D11. Le PDF rejette la proposition d’aide de 5 000 € par 9 voix pour et 30 contre. Sol relève la confusion entre le rejet et la mesure proposée, le « forfait global » sans preuve et l’omission du reversement aux collectivités sinistrées. Les compteurs sont exacts. Le repère de colonne généré ne correspond pas à la preuve selon Sol. Ce constat sur un fait dérivé arrive sans proposition admissible. Le lot complet n’est donc pas appliqué.
+- Validator. Zéro acte compté, aucune approbation. Publisher isolé sans entrée publique. Aucun contenu neuf à comparer au PDF après rendu.
+
+Usage estimé à **0,068203 USD API** hors taxes. Réserve du pilote de **0,180273 USD**. Lambda 70,408 Gio·s, soit environ 0,00211 USD de calcul au tarif prudent, hors opérations annexes. Pic Worker de 386 Mio. Les 46 fichiers d’archive du pilote ont été vérifiés par SHA-256. Ressources temporaires supprimées. Les deux actes ayant échoué, arrêt des essais payants. Le diagnostic reste à traiter hors ligne.
+
+## 59. Contrat minimal et rejeu hors ligne
+
+Le Worker v3 demande un identifiant, une formulation autonome et une preuve (page et extrait). Les compléments structurés servent aux contrôles et aux rendus. Go déduit la destination éditoriale et sépare le résultat imprimé des compteurs, sans inventer de cellule ni de zéro. Sol juge le contenu complet contre le PDF. Les six axes et les certifications répétées disparaissent. Un refus ne permet qu’un lot complet de 1 à 16 corrections sourcées, persisté avant une nouvelle revue intégrale. Aucune correction du vote par le modèle.
+
+| Mesure locale | §58 | Option C |
+|---|---:|---:|
+| Lignes Go du Worker hors tests | 6 037 | 5 505 |
+| Champs obligatoires Gemini, racine / fait | 2 / 5 | 1 / 3 |
+| Champs requis Sol, racine / constat hors valeurs nulles | 6 / 6 | 4 / 2 |
+| Prompt Gemini, octets UTF-8 | 8 239 | 3 605 |
+| Prompts Sol, 26 candidats communs, octets cumulés avec contenu hors PDF et schéma | 361 441 | 216 902 |
+| Branches de refus directes dans canonical.go et document_review.go¹ | 49 | 42 |
+| Extractions arrivant à la revue | 26/28 | 27/28 |
+| Refus archivés toujours bloqués | 15/15 | 15/15 |
+
+¹ Comptage statique des retours directs errFactCheck*, inventoryHold, fail() et fmt.Errorf. Plusieurs branches peuvent protéger la même règle.
+
+**Rejeu.** 28 empreintes concordantes sur 12 originaux. Anciennes extractions §§50 et 52 adaptées en mémoire, §§54 et 58 relues directement. Le lot §54 atteint déjà la revue pour 12/12 avant et après. D08 §58 franchit désormais le contrôle sans statut. Seule l’ancienne D10 §50 conserve une comparaison financière incompatible. Les refus Sol restent bloquants après transposition des constats, même avec un verdict positif contradictoire. **Aucune nouvelle admission réelle.**
+
+**Limites.** Sur D11 §58, le rejet par 9 voix pour et 30 contre est conservé. Les trois propositions seules atteignent la nouvelle revue en simulation. Le quatrième constat historique sans correction interdit d’appliquer le lot. Sur D04, 14 ajouts sur 15 sont recevables isolément, une preuve reste introuvable et quatre réserves subsistent. Aucun lot filtré n’est appliqué. Les variations signées et le transfert de D09 restent contrôlés.
+
+**Tests.** Parcours simulé jusqu’au Validator, au JSON du Publisher et au HTML de la lettre, avec reprise après interruption, refus répété sans troisième revue, empreinte périmée et doublons. Tests Go avec et sans PDFium, rendus web, banc local et compilation ARM64 réussis. Coût nul.
+
+**Décision.** Un seul essai isolé du §53 se justifie pour mesurer les admissions réelles, sur autorisation distincte. Plafonds proposés de 4 USD API et 0,20 USD AWS, précomptage et réservation avant chaque génération. Le scénario à 3,959 USD suppose trois secondes revues courtes au maximum et protège la part newsletter. Arrêt avant dépassement ou incident de confidentialité. Abandon si erreur critique admise, incompatibilité systémique de représentation ou moins de 10/12 après récupération. À 10 ou 11, production bloquée. Exiger 11 délibérations et une motion conformes aux PDF sans omission matérielle, Validator APPROVED, site conforme, lettre auditée et redélivrance sans doublon ni surcoût.

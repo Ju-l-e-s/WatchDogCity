@@ -29,9 +29,12 @@ type SourceMoney struct {
 }
 
 type SourceVote struct {
-	For     *int `json:"for" dynamodbav:"for"`
-	Against *int `json:"against" dynamodbav:"against"`
-	Abstain *int `json:"abstain" dynamodbav:"abstain"`
+	// PDFium supplies independent literal passages, without the names next to each count.
+	Rows    []PDFPassage `json:"rows,omitempty" dynamodbav:"rows,omitempty"`
+	Result  *PDFPassage  `json:"result,omitempty" dynamodbav:"result,omitempty"`
+	For     *int         `json:"for" dynamodbav:"for"`
+	Against *int         `json:"against" dynamodbav:"against"`
+	Abstain *int         `json:"abstain" dynamodbav:"abstain"`
 }
 
 type SourceComparison struct {

@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -55,16 +56,6 @@ func okDelibRec(id string) deliberationRec {
 		VoteAbst:      ptrInt(0),
 		IsSubstantial: true,
 	}
-}
-
-// okDelibRecNeant returns a deliberationRec with impacts="Néant".
-func okDelibRecNeant(id string) deliberationRec {
-	d := okDelibRec(id)
-	neant := "Néant"
-	d.AnalysisData.Impacts = &neant
-	d.BudgetType = "AUCUN"
-	d.BudgetImpact = 0
-	return d
 }
 
 func okCouncilRec() councilRec {
@@ -887,66 +878,18 @@ func TestHandleRequest(t *testing.T) {
 			},
 		},
 		{
-			name:      "QUARANTINED via S2 (100% Néant above ceiling 0.65)",
-			councilID: "council-1",
-			setupMocks: func() (*mockDDB, *mockLambda, *mockSQS) {
-				c := okCouncilRec()
-				c.TotalPdfs = 4
-				c.ProcessedPdfs = 4
-				// All 4 deliberations have impacts="Néant" → rate=1.0 > 0.65
-				var items []map[string]ddbtypes.AttributeValue
-				for i := 1; i <= 4; i++ {
-					d := okDelibRecNeant("d" + strconv.Itoa(i))
-					items = append(items, marshalDelib(d))
-				}
-				ddb := &mockDDB{
-					updateItemFn: func(ctx context.Context, in *dynamodb.UpdateItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
-						return &dynamodb.UpdateItemOutput{}, nil
-					},
-					getItemFn: func(ctx context.Context, in *dynamodb.GetItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
-						return &dynamodb.GetItemOutput{Item: marshalCouncil(c)}, nil
-					},
-					queryFn: func(ctx context.Context, in *dynamodb.QueryInput, opts ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
-						return &dynamodb.QueryOutput{Items: items, LastEvaluatedKey: nil}, nil
-					},
-					scanFn: func(ctx context.Context, in *dynamodb.ScanInput, opts ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
-						return &dynamodb.ScanOutput{Items: nil, Count: 0, LastEvaluatedKey: nil}, nil
-					},
-				}
-				return ddb, &mockLambda{}, &mockSQS{}
-			},
-			wantErr: false,
-			validateFunc: func(t *testing.T, ddb *mockDDB, lambda *mockLambda, sqs *mockSQS) {
-				foundQuarantine := false
-				for _, u := range ddb.updateItemCalls {
-					if u.ExpressionAttributeValues != nil {
-						if qv, ok := u.ExpressionAttributeValues[":q"].(*ddbtypes.AttributeValueMemberS); ok && qv.Value == "QUARANTINED" {
-							foundQuarantine = true
-							break
-						}
-					}
-				}
-				if !foundQuarantine {
-					t.Error("expected QUARANTINED update to be written")
-				}
-				if len(lambda.invokeCalls) != 0 {
-					t.Errorf("publisher should not be invoked for QUARANTINED, got %d calls", len(lambda.invokeCalls))
-				}
-			},
-		},
-		{
 			name:      "handleApproved - Gemini error propagation (no real API key)",
 			councilID: "council-1",
 			setupMocks: func() (*mockDDB, *mockLambda, *mockSQS) {
 				c := okCouncilRec()
-				// Valid deliberation with NO HIGH violations: impacts != Néant,
+				// Even 100% undocumented impacts must reach newsletter generation.
 				c.TotalPdfs = 1
 				c.ProcessedPdfs = 1
 				// valid enums, budget > 0, etc.
 				d := okDelibRec("d1")
 				d.BudgetType = "DÉPENSE"
 				d.BudgetImpact = 1000
-				d.AnalysisData.Impacts = ptrStr("Impact citoyen concret.") // not Néant → no S2
+				d.AnalysisData.Impacts = ptrStr("Néant")
 				d.TopicTag = "Budget"
 				d.ClimateImpact = "neutre"
 				d.HasVote = true
@@ -1786,5 +1729,108 @@ func TestCorrectedSentSessionPublishesOnly(t *testing.T) {
 	c.CampaignID = 0
 	if err := h.dispatchApproved(t.Context(), &c, nil); err != nil || len(client.invokeCalls) != 2 || *client.invokeCalls[1].FunctionName != "publisher-fn" {
 		t.Fatal("missing campaign ID must not rearm dispatch")
+	}
+}
+
+type simulatedLetter struct{ calls int }
+
+func (l *simulatedLetter) RoundTrip(req *http.Request) (*http.Response, error) {
+	l.calls++
+	text := `{"adopted":[{"source_id":"source.pdf","tag":"Administration","title":"Approbation du projet","context":"Le conseil approuve le projet.","impact":"Le projet prévoit un accès gratuit pour les habitants.","budget":""}],"tensions":[],"briefs":[]}`
+	if strings.Contains(req.URL.Path, shared.GeminiFlashModel) {
+		b, _ := io.ReadAll(req.Body)
+		if !strings.Contains(string(b), "Approbation du projet") || strings.Contains(string(b), "Abandon du projet") {
+			return nil, errors.New("stale newsletter")
+		}
+		text = `{"supported":true,"issues":[]}`
+	}
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, text)))}, nil
+}
+
+func TestOfflineCanonicalPipeline(t *testing.T) {
+	dir := os.Getenv("WDC_SIMULATION_DIR")
+	if dir == "" {
+		t.Skip("started by Worker simulation")
+	}
+	b, e := os.ReadFile(filepath.Join(dir, "row"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	row, e := attributevalue.UnmarshalMapJSON(b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := okCouncilRec()
+	c.CouncilID = "offline"
+	c.TotalPdfs, c.ProcessedPdfs = 1, 1
+	c.ExpectedPDFIDs = []string{"source.pdf"}
+	db := &mockDDB{
+		getItemFn: func(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+			return &dynamodb.GetItemOutput{Item: marshalCouncil(c)}, nil
+		},
+		queryFn: func(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+			return &dynamodb.QueryOutput{Items: []map[string]ddbtypes.AttributeValue{row}}, nil
+		},
+		scanFn: func(context.Context, *dynamodb.ScanInput, ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
+			return &dynamodb.ScanOutput{}, nil
+		},
+	}
+	h := makeHandler(db, &mockLambda{}, nil)
+	l := &simulatedLetter{}
+	h.geminiDeps = shared.GeminiDeps{APIKey: "offline", Model: shared.PDFExtractionModel, FactCheckModel: shared.GeminiFlashModel, HTTPClient: &http.Client{Transport: l}}
+	if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID}); err != nil {
+		t.Fatal(err)
+	}
+	var proof, params string
+	for _, u := range db.updateItemCalls {
+		v := u.ExpressionAttributeValues
+		if v[":site"] != nil {
+			if e := attributevalue.Unmarshal(v[":site"], &c.Site); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if v[":proof"] != nil {
+			if !v[":checks"].(*ddbtypes.AttributeValueMemberBOOL).Value {
+				t.Fatal("newsletter checks did not pass")
+			}
+			proof = v[":proof"].(*ddbtypes.AttributeValueMemberS).Value
+			params = v[":p"].(*ddbtypes.AttributeValueMemberS).Value
+			c.QcStatus = v[":a"].(*ddbtypes.AttributeValueMemberS).Value
+		}
+		if v[":v"] != nil {
+			t.Log(v[":v"])
+		}
+	}
+	if c.Site == nil || !c.Site.Complete || c.QcStatus != "APPROVED" || l.calls != 2 || proof == "" || proof != shared.NewsletterProof(c.CouncilID, c.Date, c.Site, params) || !strings.Contains(params, "Approbation du projet") {
+		t.Fatalf("incomplete simulation %v %v %d", c.Site, c.QcStatus, l.calls)
+	}
+	if e = os.WriteFile(filepath.Join(dir, "letter"), []byte(params), 0600); e != nil {
+		t.Fatal(e)
+	}
+	data, e := attributevalue.MarshalMapJSON(marshalCouncil(c))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(dir, "council"), data, 0600); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestNewsletterStatisticalWarnings(t *testing.T) {
+	var issues []shared.Violation
+	for _, rule := range []string{"S2_NEANT_CEILING", "S3_NEANT_DRIFT", "S4_TAG_COLLAPSE"} {
+		issues = append(issues, shared.Violation{Rule: rule, Severity: shared.SeverityWarn})
+	}
+	if !newsletterChecksOK(shared.Decide(issues)) {
+		t.Fatal("aggregate alerts blocked the letter")
+	}
+	for _, bad := range []shared.Violation{
+		{Rule: "D10_LEAKED_MARKUP", Severity: shared.SeverityWarn},
+		{Rule: "S9_MISSING_FACT_CHECK", Severity: shared.SeverityHigh},
+		{Rule: "S2_NEANT_CEILING", Severity: shared.SeverityHigh},
+	} {
+		if newsletterChecksOK(shared.Decide(append(issues, bad))) {
+			t.Fatal(bad.Rule)
+		}
 	}
 }

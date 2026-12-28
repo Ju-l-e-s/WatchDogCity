@@ -45,38 +45,45 @@ func explicitChange(p PDFPassage, c BudgetChange) bool {
 	}
 }
 
-// Use the full public tuple as the join key so neither a second identifier
-// nor a separately editable project name can drift from the reviewed fact.
-func ValidateChangeEvidence(changes []BudgetChange, facts []SourceFact) error {
-	used := make(map[string]bool)
-	for i, c := range changes {
-		var id string
-		for _, f := range facts {
-			m := f.Money
-			if f.Kind != "FINANCE" || m == nil || m.Cents == nil || f.Audience == "EXTRACTION" ||
-				(f.Status != "ADOPTE" && f.Status != "AUTORISE") ||
-				(m.Role != "TOTAL" && m.Role != "COMPOSANTE" && m.Role != "MONTANT") ||
-				(c.Scope != "AP" && c.Scope != "CP") || m.Category != c.Scope ||
-				m.Period != c.Period || f.Label != c.Label || strings.TrimSpace(m.Basis) != "" ||
-				c.Amount <= 0 || *m.Cents%100 != 0 {
-				continue
-			}
-			euros := *m.Cents / 100
-			if c.Direction == "BAISSE" {
-				euros = -euros
-			}
-			if euros != c.Amount || !explicitChange(f.Evidence, c) {
-				continue
-			}
-			if id != "" {
-				return fmt.Errorf("budget_changes[%d]: ambiguous variation", i)
-			}
-			id = f.ID
+// A change is a view of one signed fact, never a second model assertion.
+// Keep unsupported projections out of the indicator, not out of the facts.
+func ProjectChanges(facts []SourceFact) []BudgetChange {
+	changes := []BudgetChange{}
+	for _, f := range facts {
+		m := f.Money
+		if f.ID == "" || f.Kind != "FINANCE" || m == nil || m.Cents == nil || f.Audience == "EXTRACTION" ||
+			(f.Status != "ADOPTE" && f.Status != "AUTORISE") ||
+			(m.Role != "TOTAL" && m.Role != "COMPOSANTE" && m.Role != "MONTANT") ||
+			(m.Category != "AP" && m.Category != "CP") || strings.TrimSpace(m.Basis) != "" ||
+			*m.Cents == 0 || *m.Cents%100 != 0 {
+			continue
 		}
-		if id == "" || used[id] {
+		c := BudgetChange{Scope: m.Category, Label: f.Label, Period: m.Period, Amount: *m.Cents / 100, Direction: "HAUSSE"}
+		if c.Amount < 0 {
+			c.Amount, c.Direction = -c.Amount, "BAISSE"
+		}
+		if explicitChange(f.Evidence, c) {
+			changes = append(changes, c)
+		}
+	}
+	return changes
+}
+
+// Historical records may contain only a subset. Each published tuple must
+// still have one unique source, checked again by the Validator.
+func ValidateChangeEvidence(changes []BudgetChange, facts []SourceFact) error {
+	counts := map[BudgetChange]int{}
+	for _, c := range ProjectChanges(facts) {
+		counts[c]++
+	}
+	for i, c := range changes {
+		if counts[c] > 1 {
+			return fmt.Errorf("budget_changes[%d]: ambiguous variation", i)
+		}
+		if counts[c] != 1 {
 			return fmt.Errorf("budget_changes[%d]: missing or reused explicit variation", i)
 		}
-		used[id] = true
+		delete(counts, c)
 	}
 	return nil
 }

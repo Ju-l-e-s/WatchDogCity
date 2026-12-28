@@ -39,11 +39,4 @@ func TestFooterEvidence(t *testing.T) {
 	require.False(t, insideFooter(500, 501, 420, 90))  // overlaps the closing line
 	require.False(t, insideFooter(500, 450, 50, 90))   // full-page scan
 	require.False(t, insideFooter(500, 440, 380, 400)) // table
-	a := []string{"one", "two", "three"}
-	pin := digest([]byte("one,two,three"))
-	require.True(t, knownFooter(a, pin))
-	require.False(t, knownFooter(a, ""))
-	require.False(t, knownFooter(a[:2], pin))
-	require.False(t, knownFooter(append(a, "clause"), pin))
-	require.False(t, knownFooter([]string{"one", "changed", "three"}, pin))
 }

@@ -63,7 +63,7 @@ func (b CouncilBudget) Reserve(ctx context.Context, stage string, amount int) er
 }
 
 func geminiReservation(model string, input, output int) int {
-	if input <= 0 || input > 40000 || output <= 0 || output > 32768 {
+	if input <= 0 || input > 120000 || (model != PDFExtractionModel && input > 40000) || output <= 0 || output > 32768 {
 		return 0
 	}
 	switch model {
@@ -71,6 +71,18 @@ func geminiReservation(model string, input, output int) int {
 		return (3*input + 25*output + 9) / 10
 	case GeminiFlashModel:
 		return (3*input + 15*output + 1) / 2
+	}
+	return 0
+}
+
+// Keep the full PDF in one request. Only extraction may exceed the
+// ordinary band and only after reserving the larger input allowance.
+func geminiInputBand(stage, model string, input int) int {
+	if input > 0 && input <= 40000 {
+		return 40000
+	}
+	if stage == "pdf_extract" && model == PDFExtractionModel && input > 40000 && input <= 120000 {
+		return 120000
 	}
 	return 0
 }
@@ -92,10 +104,11 @@ func (b *CouncilBudget) Generate(ctx context.Context, client *genai.Client, stag
 	// Developer API counts contents only. Include serialized config/schema at
 	// one token per byte and framing headroom, then reserve the full input band.
 	raw, err := json.Marshal(cfg)
-	if err != nil || int(count.TotalTokens)+len(raw)+1024 > 40000 {
+	band := geminiInputBand(stage, model, int(count.TotalTokens)+len(raw)+1024)
+	if err != nil || band == 0 {
 		return nil, errors.New("Gemini input outside budget band")
 	}
-	if err = b.Reserve(ctx, stage, geminiReservation(model, 40000, int(cfg.MaxOutputTokens))); err != nil {
+	if err = b.Reserve(ctx, stage, geminiReservation(model, band, int(cfg.MaxOutputTokens))); err != nil {
 		return nil, err
 	}
 	return client.Models.GenerateContent(ctx, model, contents, cfg)

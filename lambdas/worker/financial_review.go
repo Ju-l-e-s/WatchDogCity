@@ -45,7 +45,7 @@ var requestStage = regexp.MustCompile(`(?i)\b(?:demandes?|dossiers?|requêtes?)\
 var projectStage = regexp.MustCompile(`(?i)\b(?:engage|lance|démarre) (?:sa|son|la|le|les|un|une|des|ces|ce|ses) [^.!?;]{0,40}\b(?:travaux|démolition|construction|reconstruction|chantier)\b`)
 var scopeSignal = regexp.MustCompile(`(?i)\b(?:la ville|la commune|le conseil)\b[^.!?;]{0,40}\b(?:verse|paie|encaisse)\b|\bsous réserve de|\btransfert (?:des? |du )?[^.!?;]{0,60}\bcontrats?\b`)
 
-const scopeInstructions = ` Pour SCOPE, confronte chaque proposition aux articles votés. Cite les passages prouvant l'action exacte, son stade, sa période, ses bénéficiaires, seuils et exceptions, ainsi que tout montant. Une intention, une autorisation ou une demande ne prouve ni transmission ni exécution. Une période de recrutement ne fixe pas l'ouverture au public. Une finalité ne définit pas les bénéficiaires. Pour une exonération, vérifie chaque groupe nommé et teste la valeur exacte du seuil. « Moins de » exclut la borne, « au plus » l'inclut. Soutenir un groupe ne signifie pas l'exonérer. Toute différence de portée, même corrigée ailleurs, exige UNSUPPORTED et un constat sur le champ.`
+const scopeInstructions = ` Pour SCOPE, confronte chaque proposition aux articles votés. Cite les passages prouvant l'action exacte, son stade, sa période, ses bénéficiaires, seuils et exceptions, ainsi que tout montant. Une intention, une autorisation ou une demande ne prouve ni transmission ni exécution. Une période de recrutement ne fixe pas l'ouverture au public. Une finalité ne définit pas les bénéficiaires. Pour une exonération, vérifie chaque groupe nommé et teste la valeur exacte du seuil. « Moins de » exclut la borne, « au plus » l'inclut. Soutenir un groupe ne signifie pas l'exonérer. Toute différence de portée, même corrigée ailleurs, exige UNSUPPORTED et un constat à la racine du problème.`
 
 func checkInstructions(targets map[string]financialTarget) string {
 	for _, target := range targets {
@@ -111,6 +111,10 @@ func validateFindingPaths(payload []byte, findings []factCheckFinding) error {
 	var root map[string]any
 	if err := json.Unmarshal(payload, &root); err != nil {
 		return err
+	}
+	if candidate, ok := root["candidate"].(map[string]any); ok {
+		candidate["brief"], candidate["detail"] = root["brief"], root["detail"]
+		root = candidate
 	}
 	for _, f := range findings {
 		var value any = root

@@ -4,11 +4,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
-	"math"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -173,7 +170,7 @@ func readSourcePage(inst pdfium.Pdfium, page r.Page) (sourcePage, error) {
 		switch kind.Type {
 		case enums.FPDF_PAGEOBJ_TEXT, enums.FPDF_PAGEOBJ_PATH:
 		case enums.FPDF_PAGEOBJ_IMAGE:
-			if p.vote == nil || dateBottom <= 0 || len(p.footerImages) >= 6 {
+			if p.vote == nil || dateBottom <= 0 {
 				p.visual = true
 				continue
 			}
@@ -182,32 +179,11 @@ func readSourcePage(inst pdfium.Pdfium, page r.Page) (sourcePage, error) {
 				p.visual = true
 				continue
 			}
-			// A known stamp pasted across text cannot clear that text.
+			// Keep text anchors mandatory when only the closing margin contains images.
 			under, e := inst.FPDFText_GetBoundedText(&r.FPDFText_GetBoundedText{TextPage: tp.TextPage, Left: float64(box.Left), Right: float64(box.Right), Top: float64(box.Top), Bottom: float64(box.Bottom)})
 			if e != nil || strings.TrimSpace(under.Text) != "" {
 				p.visual = true
 				continue
-			}
-			size, e := inst.FPDFImageObj_GetImagePixelSize(&r.FPDFImageObj_GetImagePixelSize{ImageObject: obj.PageObject})
-			if e != nil || size.Width == 0 || size.Height == 0 || size.Width > 1024 || size.Height > 1024 {
-				p.visual = true
-				continue
-			}
-			bm, e := inst.FPDFImageObj_GetRenderedBitmap(&r.FPDFImageObj_GetRenderedBitmap{Document: page.ByIndex.Document, Page: page, ImageObject: obj.PageObject})
-			if e != nil {
-				p.visual = true
-				continue
-			}
-			buf, e := inst.FPDFBitmap_GetBuffer(&r.FPDFBitmap_GetBuffer{Bitmap: bm.Bitmap})
-			if e == nil && len(buf.Buffer) > 0 {
-				// Bind both pixel content and dimensions. Never persist the bitmap.
-				pin, _ := json.Marshal([]any{size.Width, size.Height, math.Round(float64(box.Right-box.Left) * 100), math.Round(float64(box.Top-box.Bottom) * 100), digest(buf.Buffer)})
-				p.footerImages = append(p.footerImages, digest(pin))
-			} else {
-				p.visual = true
-			}
-			if _, e := inst.FPDFBitmap_Destroy(&r.FPDFBitmap_Destroy{Bitmap: bm.Bitmap}); e != nil {
-				return p, errInventory
 			}
 		default:
 			p.visual = true
@@ -216,17 +192,10 @@ func readSourcePage(inst pdfium.Pdfium, page r.Page) (sourcePage, error) {
 	if _, err := inst.FPDFText_ClosePage(&r.FPDFText_ClosePage{TextPage: tp.TextPage}); err != nil {
 		return p, err
 	}
-	if len(p.footerImages) > 0 {
-		p.visual = p.visual || !knownFooter(p.footerImages, os.Getenv("DOCUMENT_FOOTER_SHA256"))
-	}
 	return p, nil
 }
 
-// PDF coordinates increase upwards. Proximity alone never clears a page.
+// PDF coordinates increase upwards.
 func insideFooter(dateBottom, top, bottom, width float64) bool {
 	return width > 0 && width <= 150 && bottom < top && top-bottom <= 100 && top <= dateBottom-12 && bottom >= dateBottom-200
-}
-
-func knownFooter(pins []string, allowed string) bool {
-	return len(pins) > 0 && allowed != "" && digest([]byte(strings.Join(pins, ","))) == allowed
 }

@@ -82,18 +82,20 @@ func sameVote(a, b []sourcePage) bool {
 	return len(a) == len(b) && i == j && x != nil && y != nil && x.total == y.total && maps.Equal(x.counts, y.counts)
 }
 
-var privateCue = regexp.MustCompile(`(?i)@|https?://|\b(?:IBAN|BIC|RIB|SIRET|tél|domicilié|demeurant|Mme|Mlle)\b|\bM\. |(?:\+33|\b0[1-9])(?:[ .-]?[0-9]){8}\b|\b(?-i:[A-Z]{2} *[0-9]{2}(?: *[A-Z0-9]){11,30})\b|\b[0-9]{1,4} (?:rue|place|avenue|cours|boulevard|allée|chemin)\b|[\x00-\x1f\x{fffe}\x{fffd}]`)
-
 // These signals hold uncertain inputs for local handling. The public archive
 // policy and verified provider accounts are separate prerequisites.
-var privateSourceCue = regexp.MustCompile(`(?i)@|\b(?:IBAN|BIC|RIB|NIR|domicili[ée]e?s?|demeurant|né[e]? le|téléphone personnel|adresse personnelle|dossier médical)\b|(?:\+33|\b0[1-9])(?:[ .-]?[0-9]){8}\b`)
+// Images affect evidence handling, not the public status of a municipal act.
+var privateCue = regexp.MustCompile(`(?i)\b(?:IBAN|BIC|RIB|NIR|FR[0-9]{2}(?: *[A-Z0-9]){23}|demeurant|né[e]? le|(?:téléphone|courriel|mail|adresse|coordonnées) (?:privé|personnel)l?e?s?|dossier médical|diagnostic individuel|numéro de sécurité sociale)\b|\b(?:Mme|Madame|Monsieur|M\.) [^.;:]{0,80}\bdomiciliée?\b`)
+
+// PDFium can return unmapped glyphs. Reject corrupted candidate text separately.
+var invalidCandidateText = regexp.MustCompile(`[\x00-\x1f\x{fffe}\x{fffd}]`)
 
 func externalPDFPrivacy(pages []sourcePage) error {
 	if len(pages) == 0 {
 		return inventoryHold("missing PDF privacy inventory")
 	}
 	for _, page := range pages {
-		if page.visual || page.text == "" || privateSourceCue.MatchString(page.text) {
+		if page.text == "" || privateCue.MatchString(page.text) {
 			return inventoryHold("uncertain PDF confidentiality")
 		}
 	}

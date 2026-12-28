@@ -94,10 +94,10 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 	}
 	contract, provider := os.Getenv("DOCUMENT_REVIEW_CONTRACT"), os.Getenv("DOCUMENT_REVIEW_PROVIDER")
 	var origin string
-	if (os.Getenv("DOCUMENT_AUTHORIZATION") != "" || os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "") && (contract != "v3" || (live && provider != "sol") || os.Getenv("DOCUMENT_AUTHORIZATION") != "council" || inventoryReader == nil || shared.CouncilLimit() == 0) {
+	if (os.Getenv("DOCUMENT_AUTHORIZATION") != "" || os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "") && (contract != "v3" || os.Getenv("DOCUMENT_AUTHORIZATION") != "council" || inventoryReader == nil || shared.CouncilLimit() == 0) {
 		return nil, pdf, inventoryHold("invalid council authorization configuration")
 	}
-	if provider != "" && (contract != "v3" || provider != "sol" || inventoryReader == nil || shared.CouncilLimit() == 0 || os.Getenv("OPENAI_API_KEY") == "") {
+	if (provider != "" || contract == "v3") && (contract != "v3" || provider != "sol" || inventoryReader == nil || shared.CouncilLimit() == 0 || os.Getenv("OPENAI_API_KEY") == "") {
 		return nil, pdf, inventoryHold("invalid document review provider or budget")
 	}
 	switch contract {
@@ -116,11 +116,8 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 		return nil, pdf, err
 	}
 	if contract == "v3" {
-		s.document, s.sol, s.policy, s.origin = true, provider == "sol", materialPolicy, origin
+		s.document, s.origin = true, origin
 		s.authorized = os.Getenv("DOCUMENT_AUTHORIZATION") == "council"
-		if !s.sol && len(s.Sol) > 0 {
-			return nil, pdf, inventoryHold("review provider changed")
-		}
 	}
 	if live {
 		if err := s.indexDocument(ctx, pdf); err != nil {
@@ -139,7 +136,7 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 	extractOK := err == nil
 	if err == nil {
 		timeout := 90 * time.Second
-		if s.sol {
+		if s.document {
 			timeout = solCountTimeout + solReviewTimeout + solSaveMargin + 20*time.Second
 		}
 		checkCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -162,14 +159,14 @@ func (h *WorkerHandler) reviewPDF(ctx context.Context, msg SQSPayload) (*GeminiR
 				outcome = "source_review"
 			}
 			metric := "GeminiFactCheckFailure"
-			if s.sol {
+			if s.document {
 				metric = "SolFactCheckFailure"
 			}
 			log.Printf("METRIC: %s count=1 deliberation=%s outcome=%s", metric, deliberationID(msg.PDFURL), outcome)
 		}
 	}
 	if err != nil {
-		if !(extractOK && s.sol) && !isSubstantiveFactCheckRejection(err) {
+		if !(extractOK && s.document) && !isSubstantiveFactCheckRejection(err) {
 			if e := shared.RecordGeminiError(ctx, h.ddb, table); e != nil {
 				log.Printf("record Gemini error: %v", e)
 			}

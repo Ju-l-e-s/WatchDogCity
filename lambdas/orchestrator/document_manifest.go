@@ -63,6 +63,7 @@ func municipalDigest(ctx context.Context, client *http.Client, source string) (s
 	if err != nil {
 		return "", err
 	}
+	req.Header.Set("User-Agent", "WatchDogCity/1.0 (+https://github.com/Ju-l-e-s/WatchDogCity)")
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err

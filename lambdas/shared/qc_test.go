@@ -530,8 +530,8 @@ func TestS2_CeilingExceeded(t *testing.T) {
 		delibs[i].AnalysisData.Impacts = &neant // 4/4 = 1.0 > 0.65
 	}
 	viols := ValidateStatistical(okCouncil(), delibs, Baseline{}, cfg)
-	if !hasRuleAndSev(viols, "S2_NEANT_CEILING", SeverityHigh) {
-		t.Errorf("expected S2_NEANT_CEILING HIGH, got %v", viols)
+	if !hasRuleAndSev(viols, "S2_NEANT_CEILING", SeverityWarn) {
+		t.Errorf("expected S2_NEANT_CEILING WARN, got %v", viols)
 	}
 }
 

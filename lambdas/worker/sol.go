@@ -30,6 +30,19 @@ const (
 	solSaveMargin    = 20 * time.Second
 )
 
+// Keep the full PDF, including images, below the short-context tariff
+// even with pre-count headroom. Zero means no generation.
+func solOutputLimit(input int) int {
+	switch {
+	case input <= 0 || input > 200000:
+		return 0
+	case input > 12000:
+		return 12288
+	default:
+		return 8192
+	}
+}
+
 // Standard short context, conservative cache writes. Amounts in micro-USD.
 // Reserve headroom for 4000 input and 256 output tokens, as in the bench.
 func solReservation(input, limit int) int {
@@ -207,7 +220,7 @@ func (r solResponse) message(count, limit int) (string, error) {
 // Survives private checkpoint expiry and concurrent SQS deliveries. A lost
 // response or failed save consumes the reservation, never another generation.
 func (s *pdfSession) budget() *shared.CouncilBudget {
-	if s == nil || (os.Getenv("API_COUNCIL_MICRO_USD") == "" && os.Getenv("AWS_LAMBDA_FUNCTION_NAME") == "" && !s.sol) {
+	if s == nil || (os.Getenv("API_COUNCIL_MICRO_USD") == "" && os.Getenv("AWS_LAMBDA_FUNCTION_NAME") == "" && !s.document) {
 		return nil
 	}
 	return &shared.CouncilBudget{DB: s.db, Table: os.Getenv("COUNCILS_TABLE"), Council: s.msg.CouncilID, Document: digest([]byte(deliberationID(s.msg.PDFURL) + "|" + s.PDFSHA256)), Hold: reviewHoldField(s.msg), Owner: s.msg.owner}
@@ -216,7 +229,16 @@ func (s *pdfSession) budget() *shared.CouncilBudget {
 func (s *pdfSession) reserveSol(ctx context.Context, id string, amount int) error {
 	b := s.budget()
 	b.LegacyRequest = id
-	if err := b.Reserve(ctx, "pdf_verify", amount); err != nil {
+	stage := "pdf_verify"
+	// Only a saved correction can consume one additional reservation.
+	// A redelivery, changed prompt or lost response is not a correction.
+	if len(s.Sol) != 0 || len(s.Corrected) != 0 {
+		if len(s.Sol) != 1 || s.Sol[0].ResponseID == "" || s.Sol[0].Request == id || len(s.Corrected) == 0 || len(s.Added) != 0 || s.RevisionOf != digest([]byte(s.Sol[0].Text)) {
+			return inventoryHold("no eligible corrected revision")
+		}
+		stage = "pdf_recheck"
+	}
+	if err := b.Reserve(ctx, stage, amount); err != nil {
 		return inventoryHold("Sol reservation uncertain or denied")
 	}
 	return nil
@@ -231,7 +253,7 @@ func (s *pdfSession) solReviewer() documentReviewer {
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return func(ctx context.Context, q documentRequest) (documentReply, error) {
 		var empty documentReply
-		if !s.document || !s.sol || s.db == nil || s.msg.owner == "" || len(s.Calls) == 0 || time.Now().Unix() >= s.expires || q.Model != solModel || q.Revision == "" || digest(q.PDF) != s.PDFSHA256 || (!s.authorized && !approvedDocument(q.PDF)) {
+		if !s.document || s.db == nil || s.msg.owner == "" || len(s.Calls) == 0 || time.Now().Unix() >= s.expires || q.Model != solModel || q.Revision == "" || digest(q.PDF) != s.PDFSHA256 || (!s.authorized && !approvedDocument(q.PDF)) {
 			return empty, errFactCheckReview
 		}
 		body, e := solBody(q)
@@ -245,6 +267,9 @@ func (s *pdfSession) solReviewer() documentReviewer {
 		id := digest(raw)
 		for _, old := range s.Sol {
 			if old.Request == id && old.Revision == q.Revision && old.ResponseID != "" {
+				if s.RevisionOf != "" && digest([]byte(old.Text)) == s.RevisionOf {
+					return empty, inventoryHold("stale correction receipt")
+				}
 				return documentReply{Model: solModel, Revision: q.Revision, JSON: old.Text, Complete: true}, nil
 			}
 		}
@@ -264,12 +289,9 @@ func (s *pdfSession) solReviewer() documentReviewer {
 		if e != nil {
 			return empty, e
 		}
-		if count.Input <= 0 || count.Input > 60000 {
+		limit := solOutputLimit(count.Input)
+		if limit == 0 {
 			return empty, inventoryHold("Sol pre-count out of range")
-		}
-		limit := 8192
-		if count.Input > 12000 {
-			limit = 12288
 		}
 		body["max_output_tokens"], body["store"], body["service_tier"] = limit, false, "default"
 		raw, e = json.Marshal(body)

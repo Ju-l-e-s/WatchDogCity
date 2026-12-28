@@ -257,6 +257,26 @@ func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEve
 	return h.handleApproved(ctx, council, deliberationViews, verdict)
 }
 
+// Aggregate drift does not establish an error in a reviewed document.
+// Keep other warnings (including leaked markup) blocking for the letter.
+func newsletterChecksOK(v shared.Verdict) bool {
+	if v.Status != "APPROVED" {
+		return false
+	}
+	for _, issue := range v.Violations {
+		if issue.Severity != shared.SeverityWarn {
+			return false
+		}
+		switch issue.Rule {
+		case "S2_NEANT_CEILING", "S3_NEANT_DRIFT", "S4_TAG_COLLAPSE":
+			log.Printf("statistical warning %s: %s", issue.Rule, issue.Detail)
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // refreshApprovedNewsletter reruns the same QC and newsletter generator for an
 // already approved, unsent council. It preserves APPROVED and never invokes the
 // Publisher or Notifier; a separate Notifier run can use the refreshed params.
@@ -321,7 +341,7 @@ func (h *ValidatorHandler) refreshApprovedNewsletter(ctx context.Context, counci
 		},
 	}
 	update.ExpressionAttributeValues[":proof"] = &types.AttributeValueMemberS{Value: shared.NewsletterProof(council.CouncilID, council.Date, council.Site, string(paramsJSON))}
-	update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && len(verdict.Violations) == 0}
+	update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && newsletterChecksOK(verdict)}
 	if err := guardApprovedDocuments(update, council); err != nil {
 		return err
 	}
@@ -502,7 +522,7 @@ func (h *ValidatorHandler) handleApproved(
 		*update.UpdateExpression += ", newsletter_params_json = :p, newsletter_proof = :proof, newsletter_checks_ok = :checks"
 		update.ExpressionAttributeValues[":p"] = &types.AttributeValueMemberS{Value: string(paramsJSON)}
 		update.ExpressionAttributeValues[":proof"] = &types.AttributeValueMemberS{Value: shared.NewsletterProof(council.CouncilID, council.Date, council.Site, string(paramsJSON))}
-		update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && len(verdict.Violations) == 0}
+		update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && newsletterChecksOK(verdict)}
 	} else {
 		*update.ConditionExpression += " AND newsletter_sent_at = :sent"
 		update.ExpressionAttributeValues[":sent"] = &types.AttributeValueMemberS{Value: council.SentAt}

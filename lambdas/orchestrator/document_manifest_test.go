@@ -18,6 +18,9 @@ func TestMunicipalManifestPinsAndReuse(t *testing.T) {
 	calls := 0
 	client := &http.Client{Transport: manifestTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
+		if !strings.HasPrefix(req.UserAgent(), "WatchDogCity/") {
+			t.Fatal("missing municipal client identification")
+		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("%PDF-test"))}, nil
 	})}
 	if _, err := municipalDigest(t.Context(), client, "https://www.mairie-begles.fr.example/app/uploads/test.pdf"); err == nil || calls != 0 {

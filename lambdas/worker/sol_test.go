@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +23,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/stretchr/testify/require"
+	"github.com/watchdog/shared"
 )
 
 func TestSolHTTPResponse(t *testing.T) {
@@ -90,8 +95,9 @@ func TestSolHTTPResponse(t *testing.T) {
 
 type solTestDB struct {
 	*concurrentMockDDB
-	t        *testing.T
-	reserved bool
+	t         *testing.T
+	reserved  bool
+	rechecked bool
 }
 
 func (db *solTestDB) UpdateItem(ctx context.Context, in *dynamodb.UpdateItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
@@ -106,6 +112,13 @@ func (db *solTestDB) UpdateItem(ctx context.Context, in *dynamodb.UpdateItemInpu
 	}
 	require.Contains(db.t, *in.ConditionExpression, "attribute_not_exists(#legacy)")
 	require.Equal(db.t, "119480", in.ExpressionAttributeValues[":cost"].(*types.AttributeValueMemberN).Value)
+	if strings.HasPrefix(in.ExpressionAttributeNames["#request"], "api_pdf_recheck_") {
+		if !db.reserved || db.rechecked {
+			return nil, &types.ConditionalCheckFailedException{}
+		}
+		db.rechecked = true
+		return &dynamodb.UpdateItemOutput{}, nil
+	}
 	if db.reserved {
 		return nil, &types.ConditionalCheckFailedException{}
 	}
@@ -127,7 +140,7 @@ func TestSolTransportAndCheckpoint(t *testing.T) {
 	require.NoError(t, h.claimReview(t.Context(), msg, msg.owner))
 	s, err := h.loadSession(t.Context(), msg, pdf)
 	require.NoError(t, err)
-	s.document, s.sol, s.policy = true, true, materialPolicy
+	s.document, s.inventory = true, []sourcePage{{text: fixtureText}}
 	s.Calls = []pdfReply{{Stage: "pdf_extract"}}
 	var counts, generations int
 	rt := workerMigrationTransport(func(req *http.Request) (*http.Response, error) {
@@ -136,7 +149,7 @@ func TestSolTransportAndCheckpoint(t *testing.T) {
 		var body map[string]any
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
 		require.Equal(t, solModel, body["model"])
-		require.Contains(t, fmt.Sprint(body["input"]), "A3, explique")
+		require.Contains(t, fmt.Sprint(body["input"]), "Recherche les omissions")
 		response := `{"input_tokens":10000}`
 		switch req.URL.Path {
 		case "/v1/responses/input_tokens":
@@ -169,7 +182,7 @@ func TestSolTransportAndCheckpoint(t *testing.T) {
 	require.True(t, r.SourceFacts.Reviewed())
 	restored, err := h.loadSession(t.Context(), msg, pdf)
 	require.NoError(t, err)
-	restored.document, restored.sol, restored.policy = true, true, materialPolicy
+	restored.document, restored.inventory = true, []sourcePage{{text: fixtureText}}
 	other, _, _ := documentFixture(t)
 	require.NoError(t, verify(restored, other))
 	require.Equal(t, 2, counts)
@@ -211,13 +224,38 @@ func TestSolReservationMatchesBench(t *testing.T) {
 }
 
 func TestSolWorkerRedelivery(t *testing.T) {
-	if inventoryReader == nil {
-		t.Skip("requires PDFium")
-	}
-	r, pdf, report := documentFixture(t)
-	candidate, err := r.FactCheckPayload()
+	t.Run("approved", func(t *testing.T) { exerciseRedelivery(t, true) })
+	t.Run("second refusal", func(t *testing.T) { exerciseRedelivery(t, false) })
+}
+func exerciseRedelivery(t *testing.T, approve bool) {
+	oldReader := inventoryReader
+	t.Cleanup(func() { inventoryReader = oldReader })
+	text := "Le conseil approuve le projet. Le projet prévoit un accès gratuit pour les habitants. VOTANTS : 10 VOIX Pour 10 ADOPTÉE À L'UNANIMITÉ"
+	pdf := syntheticTextPDF(text)
+	pages := []sourcePage{{text: text, vote: &sourceVote{10, map[string]int{"Pour": 10}}}}
+	inventoryReader = func(context.Context, []byte) ([]sourcePage, error) { return pages, nil }
+	candidate := `{"topic_tag":"Administration","critical_facts":[{"id":"decision","kind":"DECISION","label":"Abandon du projet","evidence":{"page":1,"excerpt":"Le conseil approuve le projet."}}]}`
+	s := pdfSession{document: true, inventory: pages, PDFSHA256: digest(pdf)}
+	r, err := s.prepare(t.Context(), factCheckResponse(candidate), pdf)
 	require.NoError(t, err)
-	verdict, err := json.Marshal(report)
+	report := simulatedReport(r, 1)
+	fix := r.CriticalFacts[0]
+	fix.Audience, fix.Status, fix.Label = "", "", "Approbation du projet"
+	report.Verdict = "FAIL"
+	impact := shared.SourceFact{ID: "scope", Kind: "CIVIC_SCOPE", Label: "Le projet prévoit un accès gratuit pour les habitants", Evidence: shared.PDFPassage{Page: 1, Excerpt: "Le projet prévoit un accès gratuit pour les habitants."}}
+	report.Findings = []objection{{Kind: "ERROR", Reason: "Sens inversé", Proposal: &fix}, {Kind: "OMISSION", Reason: "Accès omis", Proposal: &impact}}
+	report.Coverage[0].Status = "ISSUE"
+	negative, err := json.Marshal(report)
+	require.NoError(t, err)
+	final, err := (factDraft{Topic: "Administration", Facts: []shared.SourceFact{fix, impact}}).project(pages)
+	require.NoError(t, err)
+	second := simulatedReport(final, 1)
+	if !approve {
+		second.Verdict = "FAIL"
+		second.Coverage[0].Status = "ISSUE"
+		second.Findings = []objection{{Kind: "ERROR", Reason: "Objet encore contesté", Proposal: &fix}}
+	}
+	verdict, err := json.Marshal(second)
 	require.NoError(t, err)
 	t.Setenv("DOCUMENT_REVIEW_CONTRACT", "v3")
 	t.Setenv("DOCUMENT_REVIEW_PROVIDER", "sol")
@@ -226,7 +264,7 @@ func TestSolWorkerRedelivery(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "synthetic")
 	t.Setenv("COUNCILS_TABLE", "test")
 	t.Setenv("OPENAI_API_KEY", "synthetic")
-	t.Setenv("API_COUNCIL_MICRO_USD", "151960")
+	t.Setenv("API_COUNCIL_MICRO_USD", "271440")
 	db := &solTestDB{concurrentMockDDB: newConcurrentMock(1), t: t}
 	h := WorkerHandler{ddb: db}
 	msg := SQSPayload{CouncilID: "offline", PDFURL: "https://www.mairie-begles.fr/app/uploads/source.pdf"}
@@ -257,9 +295,20 @@ func TestSolWorkerRedelivery(t *testing.T) {
 			body = `{"input_tokens":10000}`
 		case req.URL.String() == solURL:
 			reviews++
+			raw, e := io.ReadAll(req.Body)
+			require.NoError(t, e)
+			require.Contains(t, string(raw), "proposal")
+			reply := verdict
+			if reviews == 1 {
+				reply = negative
+			} else {
+				require.True(t, db.rechecked)
+				require.Contains(t, string(raw), fix.Label)
+				require.NotContains(t, string(raw), r.Title)
+			}
 			require.True(t, db.reserved)
 			require.InDelta(t, 210, time.Until(deadline).Seconds(), 1)
-			body = fmt.Sprintf(`{"id":"fixture","status":"completed","model":%q,"service_tier":"default","store":false,"reasoning":{"effort":"medium"},"usage":{"input_tokens":10000,"output_tokens":500,"total_tokens":10500},"output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}]}`, solModel, verdict)
+			body = fmt.Sprintf(`{"id":"fixture","status":"completed","model":%q,"service_tier":"default","store":false,"reasoning":{"effort":"medium"},"usage":{"input_tokens":10000,"output_tokens":500,"total_tokens":10500},"output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}]}`, solModel, reply)
 		default:
 			t.Fatal("unexpected endpoint")
 		}
@@ -272,11 +321,24 @@ func TestSolWorkerRedelivery(t *testing.T) {
 	require.Zero(t, counts)
 	ctx, stop := context.WithTimeout(t.Context(), 480*time.Second)
 	defer stop()
+	require.ErrorIs(t, h.processPDF(ctx, msg, h.reviewPDF), errResume)
+	require.Zero(t, db.processed)
+	require.False(t, db.rechecked)
+	if !approve {
+		require.NoError(t, h.processPDF(ctx, msg, h.reviewPDF))
+		require.Zero(t, db.processed)
+		require.Empty(t, db.delibs)
+		require.True(t, db.rechecked)
+		require.NoError(t, h.processPDF(ctx, msg, h.reviewPDF))
+		require.Equal(t, []int{1, 2, 2}, []int{extracts, counts, reviews})
+		return
+	}
 	interrupted := errors.New("interrupted before final record")
 	err = h.processPDF(ctx, msg, func(ctx context.Context, msg SQSPayload) (*GeminiResult, []byte, error) {
 		result, data, err := h.reviewPDF(ctx, msg)
 		require.NoError(t, err)
 		require.True(t, result.SourceFacts.Reviewed())
+		require.Equal(t, fix.Label, result.Title)
 		return nil, data, interrupted
 	})
 	require.ErrorIs(t, err, interrupted)
@@ -287,5 +349,44 @@ func TestSolWorkerRedelivery(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, reply.BatchItemFailures)
 	require.Equal(t, 1, db.processed)
-	require.Equal(t, []int{1, 1, 1}, []int{extracts, counts, reviews})
+	require.Equal(t, []int{1, 2, 2}, []int{extracts, counts, reviews})
+	// Only synthetic DynamoDB items cross the module boundary.
+	dir := t.TempDir()
+	row, err := attributevalue.MarshalMapJSON(db.delibs["source.pdf"])
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "row"), row, 0600))
+	for _, mod := range []string{"validator", "publisher", "notifier"} {
+		cmd := exec.CommandContext(t.Context(), "go", "-C", "../"+mod, "test", "-count=1", "-run", "^TestOfflineCanonicalPipeline$", "-v", ".")
+		cmd.Env = append(os.Environ(), "WDC_SIMULATION_DIR="+dir, "GOPROXY=off", "AWS_EC2_METADATA_DISABLED=true", "AWS_LAMBDA_FUNCTION_NAME=", "API_COUNCIL_MICRO_USD=", "OPENAI_API_KEY=", "GEMINI_API_KEY=")
+		output, e := cmd.CombinedOutput()
+		require.NoError(t, e, string(output))
+		require.Contains(t, string(output), "--- PASS: TestOfflineCanonicalPipeline")
+	}
+
+}
+
+func TestSolFullDocumentLimit(t *testing.T) {
+	for input, want := range map[int]int{0: 0, 12000: 8192, 12001: 12288, 60001: 12288, 200000: 12288, 200001: 0} {
+		require.Equal(t, want, solOutputLimit(input))
+	}
+	require.Equal(t, 635440, solReservation(200000, solOutputLimit(200000)))
+}
+
+func TestSolCorrectionReservation(t *testing.T) {
+	t.Setenv("COUNCILS_TABLE", "test")
+	t.Setenv("API_COUNCIL_MICRO_USD", "238960")
+	db := &solTestDB{concurrentMockDDB: newConcurrentMock(1), t: t}
+	s := pdfSession{db: db, document: true, msg: SQSPayload{CouncilID: "offline", owner: "test", PDFURL: "https://example.invalid/a.pdf"}}
+	reserve := func(id string) error { return s.reserveSol(t.Context(), id, 119480) }
+	require.NoError(t, reserve("first"))
+	require.Error(t, reserve("lost"))
+	s.Sol = []solReceipt{{ResponseID: "fixture", Request: "first"}}
+	require.Error(t, reserve("drift"))
+	s.Corrected = json.RawMessage(`{"revision":2}`)
+	s.RevisionOf = digest([]byte(s.Sol[0].Text))
+	require.Error(t, reserve("first"))
+	require.False(t, db.rechecked)
+	require.NoError(t, reserve("second"))
+	require.True(t, db.rechecked)
+	require.Error(t, reserve("third"))
 }

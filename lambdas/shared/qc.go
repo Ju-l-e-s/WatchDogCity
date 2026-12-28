@@ -95,7 +95,7 @@ type Baseline struct {
 
 // QcConfig holds tuneable thresholds; every field is env-driven in the Validator.
 type QcConfig struct {
-	// NeantRateCeiling: absolute max share of deliberations with impacts=="Néant". Default 0.65.
+	// NeantRateCeiling: warning threshold for share of deliberations with impacts=="Néant". Default 0.65.
 	NeantRateCeiling float64
 	// NeantRateZMax: max z-score of Néant rate vs baseline before S3 fires. Default 3.0.
 	NeantRateZMax float64
@@ -502,7 +502,7 @@ func ValidateStatistical(c CouncilView, delibs []DeliberationView, base Baseline
 	// ── S2: Néant absolute ceiling ──────────────────────────────────────────
 	if neantRate > cfg.NeantRateCeiling {
 		viols = append(viols, Violation{
-			Rule: "S2_NEANT_CEILING", Severity: SeverityHigh,
+			Rule: "S2_NEANT_CEILING", Severity: SeverityWarn,
 			Detail: fmt.Sprintf("Néant rate=%.2f exceeds ceiling=%.2f (%d/%d documents)",
 				neantRate, cfg.NeantRateCeiling, neantCount, n),
 		})

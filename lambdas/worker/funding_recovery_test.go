@@ -218,34 +218,15 @@ func TestFundingRejectsUnprovedLinksAndUnsafeRepairs(t *testing.T) {
 }
 
 func TestFundingAdditionRequiresNewCoverage(t *testing.T) {
-	t.Run("stale", func(t *testing.T) { checkFundingAddition(t, false, false) })
-	t.Run("reviewed", func(t *testing.T) { checkFundingAddition(t, true, false) })
+	t.Run("stale", func(t *testing.T) { checkFundingAddition(t, false) })
+	t.Run("reviewed", func(t *testing.T) { checkFundingAddition(t, true) })
 }
 
-func TestDocumentFundingAddition(t *testing.T) {
-	t.Run("stale", func(t *testing.T) { checkFundingAddition(t, false, true) })
-	t.Run("reviewed", func(t *testing.T) { checkFundingAddition(t, true, true) })
-}
-
-func checkFundingAddition(t *testing.T, fresh, document bool) {
+func checkFundingAddition(t *testing.T, fresh bool) {
 	t.Helper()
 	r, pdf := fundingCandidate(t, "D23-incomplet")
 	report := fundingReplay(t, "D23-incomplet", r)
-	if document {
-		r.IsSubstantial, r.ClimateImpact = false, ""
-		r.SourceFacts.Version = shared.DocumentReviewVersion
-	}
-	encode := func(candidate *GeminiResult, report factCheckResult) ([]byte, error) {
-		if !document {
-			return json.Marshal(report)
-		}
-		d := simulatedReport(t, candidate, report)
-		if len(report.Findings) > 0 {
-			d.Axes[2].Status = "OMISSION"
-		}
-		return json.Marshal(d)
-	}
-	raw, err := encode(r, report)
+	raw, err := json.Marshal(report)
 	require.NoError(t, err)
 	t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://fixture.invalid")
 	saved := http.DefaultTransport
@@ -262,12 +243,10 @@ func checkFundingAddition(t *testing.T, fresh, document bool) {
 	require.NoError(t, h.claimReview(ctx, msg, msg.owner))
 	s, err := h.loadSession(ctx, msg, pdf)
 	require.NoError(t, err)
-	s.document = document
 	require.ErrorIs(t, s.verify(ctx, "fixture", pdf, r), errResume)
 	require.False(t, r.SourceFacts.Reviewed())
 	s, err = h.loadSession(ctx, msg, pdf)
 	require.NoError(t, err)
-	s.document = document
 	require.Len(t, s.Added, 5)
 	for _, f := range s.Added {
 		require.Equal(t, "ARTICLE", f.Audience)
@@ -293,21 +272,12 @@ func checkFundingAddition(t *testing.T, fresh, document bool) {
 				}
 			}
 		}
-		candidate := *r
-		candidate.CriticalFacts = all
-		raw, err = encode(&candidate, next)
+		raw, err = json.Marshal(next)
 		require.NoError(t, err)
 		require.NoError(t, s.verify(ctx, "fixture", pdf, r))
 		require.True(t, r.SourceFacts.Reviewed())
 		require.Equal(t, all, r.SourceFacts.Facts)
-		if document {
-			hash, err := r.ReviewDigest()
-			require.NoError(t, err)
-			require.Equal(t, hash, r.SourceFacts.ReviewedPayloadSHA256)
-			require.Equal(t, digest(raw), r.SourceFacts.ResponseSHA256)
-		} else {
-			require.Equal(t, digest(s.Corrected), r.SourceFacts.ReviewedPayloadSHA256)
-		}
+		require.Equal(t, digest(s.Corrected), r.SourceFacts.ReviewedPayloadSHA256)
 		require.Equal(t, 2, calls)
 		return
 	}

@@ -17,9 +17,6 @@ func TestLocalDocumentRequest(t *testing.T) {
 		return b
 	}
 	s := pdfSession{document: true}
-	if os.Getenv("BENCH_CURRENT") == "1" {
-		s.policy = materialPolicy
-	}
 	data := read("BENCH_PDF")
 	if os.Getenv("BENCH_PREINDEX") == "1" {
 		require.NotNil(t, inventoryReader)

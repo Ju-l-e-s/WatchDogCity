@@ -84,7 +84,7 @@ func checkPublicDates(ctx context.Context, pdf []byte, r *GeminiResult) error {
 		if f.Audience != "EXTRACTION" {
 			fields = append(fields, f.Text())
 		}
-		if f.Kind == "DECISION" || f.Kind == "DATE" || f.Kind == "CIVIC_SCOPE" {
+		if f.Kind == "DECISION" || f.Kind == "DATE" || f.Kind == "CIVIC_SCOPE" || f.Kind == "IMPACT" {
 			pages = append(pages, f.Evidence.Page)
 			calendar = calendar || strings.Contains(dateText(f.Evidence.Excerpt), "calendrier")
 		}

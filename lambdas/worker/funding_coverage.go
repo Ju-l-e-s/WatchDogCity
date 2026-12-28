@@ -10,10 +10,12 @@ import (
 	"google.golang.org/genai"
 )
 
-const fundingCoveragePrompt = `Lis les articles du PDF pour déterminer si la décision porte sur une convention de financement ou une aide (subvention, fonds de concours ou contribution assimilée). Renseigne funding_coverage.applies à partir du PDF, même si le candidat n'en parle pas. Pour un autre document, rends checks=[].
+const fundingChecksPrompt = `Lis le résultat et les articles du PDF. Vérifie si la décision porte sur une convention de financement ou une aide (subvention, fonds de concours ou contribution assimilée). Renseigne funding_coverage.applies à partir du PDF, même si le candidat n'en parle pas. Pour un autre document, rends checks=[].
 Si applies=true, rends exactement un verdict pour chaque catégorie : PAYMENT_MODE (unique, échelonné ou autre), PREREQUISITES (justificatifs et conditions préalables), DEADLINE (durée, point de départ et phase, le cas échéant), CEILING (plafond, révision et règle de réduction), STAGE (approbation, autorisation, signature ou transfert attesté, en distinguant le financement des travaux). Vérifie tous les éléments matériels de chaque catégorie, pas seulement l'existence d'un fait du même type. N'infère aucune clause habituelle. Une modalité renvoyée à une convention future n'est pas établie.
 Commence par le passage source complet. Pour MATCH, evidence cite la réponse source et matches relie les faits candidats avec leur fact_id et leur label intégral recopié dans candidate_text. Vérifie le sens complet, toutes les conditions et le référent. Pour le mode, les prérequis et le délai, cite les faits CONDITION publics liés par financial_fact_id au bon financement. Une date de remise des pièces ne donne pas une date de paiement. NOT_ESTABLISHED exige un passage établissant positivement un renvoi à une convention future ou une exclusion explicite, avec reason. Une recherche infructueuse ou un doute vaut UNCERTAIN (SOURCE_AMBIGUITY/REVIEW).
-Pour INCORRECT, MISSING ou UNCERTAIN, rattache via finding_indexes les indices des constats (base 0). INCORRECT exige CONTRADICTION/BLOCK y compris dans le résumé. MISSING exige OMISSION/BLOCK. Si une clause explicite de paiement, de justificatifs ou de délai manque entièrement, propose son ajout sous forme extractive : field=critical_facts, fact_id vide, claim et evidence.excerpt identiques (citation autonome exacte de la même page), financial_fact_id du financement concerné. Scinde en passages autonomes si nécessaire. Go construira un fait CONDITION par passage avec ce lien. Pour un délai, inclure obligation, durée et point de départ. Pour les autres omissions ne propose pas de lien. Renseigne prose_consistent après comparaison de TOUS les champs publiables, y compris le résumé, aux faits et aux ajouts proposés. Signale toute contradiction, même si la proposition d'ajout est exacte.`
+Pour INCORRECT, MISSING ou UNCERTAIN, rattache via finding_indexes les indices des constats (base 0). INCORRECT exige CONTRADICTION/BLOCK y compris dans le résumé. MISSING exige OMISSION/BLOCK.`
+
+const fundingCoveragePrompt = fundingChecksPrompt + ` Si une clause explicite de paiement, de justificatifs ou de délai manque entièrement, propose son ajout sous forme extractive : field=critical_facts, fact_id vide, claim et evidence.excerpt identiques (citation autonome exacte de la même page), financial_fact_id du financement concerné. Scinde en passages autonomes si nécessaire. Go construira un fait CONDITION par passage avec ce lien. Pour un délai, inclure obligation, durée et point de départ. Pour les autres omissions ne propose pas de lien. Renseigne prose_consistent après comparaison de TOUS les champs publiables, y compris le résumé, aux faits et aux ajouts proposés. Signale toute contradiction, même si la proposition d'ajout est exacte.`
 
 var fundingCategories = []string{"PAYMENT_MODE", "PREREQUISITES", "DEADLINE", "CEILING", "STAGE"}
 
@@ -79,10 +81,6 @@ func parseFundingFactCheckResponse(raw string, facts []shared.SourceFact) (factC
 }
 
 func validateFundingCoverage(report *factCheckResult, facts []shared.SourceFact) error {
-	return validateScopedCoverage(report, facts, nil, "")
-}
-
-func validateScopedCoverage(report *factCheckResult, facts []shared.SourceFact, scope *grantScope, expense string) error {
 	coverage := report.Funding
 	if coverage == nil || coverage.Applies == nil || coverage.Checks == nil {
 		return fmt.Errorf("%w: missing funding coverage", errFactCheckIncomplete)
@@ -93,7 +91,7 @@ func validateScopedCoverage(report *factCheckResult, facts []shared.SourceFact, 
 	if !*coverage.Applies {
 		// A typed subsidy is a reason to require a complete report, not proof
 		// that the candidate's qualification or any particular clause is correct.
-		if expense != "" || len(coverage.Checks) != 0 || slices.ContainsFunc(facts, func(f shared.SourceFact) bool {
+		if len(coverage.Checks) != 0 || slices.ContainsFunc(facts, func(f shared.SourceFact) bool {
 			return f.Money != nil && f.Money.Category == "SUBVENTION"
 		}) {
 			return fmt.Errorf("%w: inconsistent funding applicability", errFactCheckIncomplete)
@@ -112,17 +110,14 @@ func validateScopedCoverage(report *factCheckResult, facts []shared.SourceFact, 
 			return fmt.Errorf("%w: unknown or repeated funding category", errFactCheckIncomplete)
 		}
 		seen[row.Category] = true
-		if scope.accepts(row) {
-			continue
-		}
-		if err := validateFundingCheck(row, report.Findings, facts, scope, expense); err != nil {
+		if err := validateFundingCheck(row, report.Findings, facts); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateFundingCheck(row fundingCoverageCheck, findings []factCheckFinding, facts []shared.SourceFact, scope *grantScope, expense string) error {
+func validateFundingCheck(row fundingCoverageCheck, findings []factCheckFinding, facts []shared.SourceFact) error {
 	bad := fmt.Errorf("%w: invalid funding verdict or supporting passage for %s", errFactCheckReview, row.Category)
 	if row.Status != "MATCH" && len(row.Matches) > 0 {
 		return bad
@@ -144,31 +139,9 @@ func validateFundingCheck(row fundingCoverageCheck, findings []factCheckFinding,
 				return bad
 			}
 			f := facts[idx]
-			if scope != nil {
-				switch row.Category {
-				case "STAGE":
-					if f.Kind != "DECISION" || f.Audience == "EXTRACTION" {
-						return bad
-					}
-				case "PAYMENT_MODE":
-					if !scope.first {
-						return bad
-					}
-				case "PREREQUISITES":
-					if scope.first || f.FinancialFactID != scope.award {
-						return bad
-					}
-				default:
-					return bad
-				}
-			}
-			if scope != nil && scope.first && row.Category == "PAYMENT_MODE" {
-				if f.ID != scope.award || !scope.sameAward(row.Evidence) {
-					return bad
-				}
-			} else if row.Category == "DEADLINE" || row.Category == "PAYMENT_MODE" || row.Category == "PREREQUISITES" {
+			if row.Category == "DEADLINE" || row.Category == "PAYMENT_MODE" || row.Category == "PREREQUISITES" {
 				if f.Kind != "CONDITION" || f.Audience == "EXTRACTION" || !slices.ContainsFunc(facts, func(amount shared.SourceFact) bool {
-					return amount.ID == f.FinancialFactID && amount.Money != nil && ((expense == "" && amount.Money.Category == "SUBVENTION") || (expense != "" && amount.ID == expense && amount.Money.Category == "DEPENSE" && amount.Money.Role == "PLAFOND"))
+					return amount.ID == f.FinancialFactID && amount.Money != nil && amount.Money.Category == "SUBVENTION"
 				}) {
 					return bad
 				}
@@ -201,11 +174,17 @@ func validateFundingCheck(row fundingCoverageCheck, findings []factCheckFinding,
 		return bad
 	}
 	for _, i := range row.FindingIndexes {
-		if i < 0 || i >= len(findings) || findings[i].fundingCategory != "" ||
+		if i < 0 || i >= len(findings) || findings[i].fundingCategory == row.Category ||
 			findings[i].Kind != kind || findings[i].Resolution != resolution {
 			return bad
 		}
-		findings[i].fundingCategory = row.Category
+		// Shared objections remain blocking. Never reinterpret one passage
+		// as a recoverable condition for multiple categories.
+		if findings[i].fundingCategory != "" {
+			findings[i].fundingCategory = "MULTIPLE"
+		} else {
+			findings[i].fundingCategory = row.Category
+		}
 	}
 	return nil
 }

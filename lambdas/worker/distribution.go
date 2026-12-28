@@ -104,10 +104,16 @@ func checkFunctions(pages []sourcePage, facts, subtotals []shared.SourceFact, pr
 		}
 		// Residual arithmetic cannot establish identity. Keep both names and
 		// periods visible even in the shortest output.
-		label := fmt.Sprintf("Fonction %s – « %s » en %d et « %s » en %d. Identité commune non établie.", code, x.Evidence.Cell, year, y.Evidence.Cell, year+1)
 		found := false
 		for _, f := range facts {
-			if f.Kind == "DISCREPANCY" && f.Status == "INCERTAIN" && f.Audience == "BRIEF" && f.Evidence.Page == y.Evidence.Page && f.Evidence.Excerpt == y.Evidence.Cell && canonicalQuote(f.Label) == canonicalQuote(label) {
+			// Require both references and explicit uncertainty. Sol must confirm
+			// the actual reservation and the absence of an unsupported attribution.
+			label := strings.ToLower(canonicalQuote(f.Label))
+			if f.Kind == "DISCREPANCY" && f.Status == "INCERTAIN" && f.Audience == "BRIEF" &&
+				(strings.Contains(label, "incertain") || strings.Contains(label, "non établi") || strings.Contains(label, "impossible de confirmer") || strings.Contains(label, "non confirmé")) &&
+				f.Evidence.Page == y.Evidence.Page && strings.Contains(canonicalQuote(f.Evidence.Excerpt), canonicalQuote(y.Evidence.Cell)) &&
+				strings.Contains(label, strings.ToLower(canonicalQuote(x.Evidence.Cell))) && strings.Contains(label, strings.ToLower(canonicalQuote(y.Evidence.Cell))) &&
+				strings.Contains(label, fmt.Sprint(year)) && strings.Contains(label, fmt.Sprint(year+1)) {
 				found = true
 			}
 		}

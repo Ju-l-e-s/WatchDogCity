@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/watchdog/shared"
@@ -399,4 +402,38 @@ func TestActCoverageUsesOnlyIdentifiedDocuments(t *testing.T) {
 	require.Equal(t, &ActCoverage{Deliberations: 1, ExpectedDeliberations: 2, Motions: 2, ExpectedMotions: 2}, actCoverage(ids, rows))
 	require.Nil(t, actCoverage(append(ids, "annexe.pdf"), rows))
 	require.Nil(t, actCoverage(ids, append(rows, rows[0])))
+}
+
+func TestOfflineCanonicalPipeline(t *testing.T) {
+	dir := os.Getenv("WDC_SIMULATION_DIR")
+	if dir == "" {
+		t.Skip("started by Worker simulation")
+	}
+	var c CouncilRecord
+	var d DeliberationRecord
+	for name, target := range map[string]any{"row": &d, "council": &c} {
+		b, e := os.ReadFile(filepath.Join(dir, name))
+		require.NoError(t, e)
+		item, e := attributevalue.UnmarshalMapJSON(b)
+		require.NoError(t, e)
+		require.NoError(t, attributevalue.UnmarshalMap(item, target))
+		if name == "row" {
+			d.fingerprint = shared.SiteFingerprint(item)
+		}
+	}
+	build := func() *DataJSON {
+		out, e := buildDataJSON(t.Context(), nil, []CouncilRecord{c}, map[string][]DeliberationRecord{c.CouncilID: {d}})
+		require.NoError(t, e)
+		return out
+	}
+	out := build()
+	require.Len(t, out.Councils, 1)
+	require.False(t, out.Councils[0].Partial)
+	b, e := json.Marshal(out)
+	require.NoError(t, e)
+	require.Contains(t, string(b), "Approbation du projet")
+	require.NotContains(t, string(b), "Abandon du projet")
+	require.Contains(t, string(b), "accès gratuit pour les habitants")
+	d.fingerprint = "changed"
+	require.Empty(t, build().Councils)
 }

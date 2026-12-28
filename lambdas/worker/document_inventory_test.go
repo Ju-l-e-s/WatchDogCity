@@ -107,77 +107,6 @@ func TestDocumentPaymentSchedule(t *testing.T) {
 	require.Error(t, checkPaymentSchedule(pages, facts))
 }
 
-func TestDocumentScope(t *testing.T) {
-	const signature = "CONSIDÉRANT que le versement de cette subvention sera subordonné à la signature d'une convention"
-	const award = "Article 1 : D'attribuer une subvention exceptionnelle de 1000 € à l'association Exemple."
-	pages := []sourcePage{{text: "OBJET : SUBVENTION"}, {text: signature + " DÉCIDE " + award + " VOTANTS : 10 VOIX Pour 10 ADOPTÉE À L'UNANIMITÉ", vote: &sourceVote{10, map[string]int{"Pour": 10}}}}
-	r := &shared.PDFResult{BudgetType: "DÉPENSE", BudgetImpact: 1000, CriticalFacts: []shared.SourceFact{
-		{ID: "grant", Kind: "FINANCE", Money: &shared.SourceMoney{Cents: new(int64(100000)), Role: "MONTANT", Category: "SUBVENTION"}, Status: "ADOPTE", Audience: "BRIEF", Evidence: shared.PDFPassage{Page: 2, Excerpt: award}},
-		{ID: "sign", Kind: "CONDITION", Audience: "BRIEF", Status: "CONDITIONNEL", FinancialFactID: "grant", Evidence: shared.PDFPassage{Page: 2, Excerpt: signature}, Label: "Le versement est subordonné à la signature d’une convention"},
-	}}
-	s := eligibleScope(pages, r)
-	require.NotNil(t, s)
-	row := fundingCoverageCheck{Category: "DEADLINE", Status: "NOT_STATED", Reason: "Toutes les pages examinées", Evidence: &s.passage}
-	require.True(t, s.accepts(row))
-	require.Error(t, validateFundingCheck(row, nil, r.CriticalFacts, nil, ""))
-	row.Category = "PREREQUISITES"
-	require.False(t, s.accepts(row))
-	row.Category = "STAGE"
-	require.False(t, s.accepts(row))
-	row.Category = "PAYMENT_MODE"
-	require.True(t, s.accepts(row))
-	row.Reason = " "
-	require.False(t, s.accepts(row))
-	row.Reason = "Acte intégral"
-	row.Evidence = &shared.PDFPassage{Page: 1, Excerpt: award}
-	require.False(t, s.accepts(row))
-	row.Evidence = &r.CriticalFacts[1].Evidence
-	require.False(t, s.accepts(row))
-	require.False(t, allPagesReviewed([]documentAxis{{ID: "A2", Pages: []int{1, 1}}, {ID: "A3", Pages: []int{1, 2}}}, 2))
-	require.Nil(t, eligibleScope(pages, &shared.PDFResult{BudgetType: r.BudgetType, BudgetImpact: r.BudgetImpact, CriticalFacts: r.CriticalFacts[:1]}))
-	decision := shared.SourceFact{ID: "decision", Kind: "DECISION", Audience: "BRIEF", Status: "ADOPTE", Label: "Attribution votée", Evidence: s.passage}
-	facts := append(r.CriticalFacts, decision)
-	checks := []fundingCoverageCheck{}
-	for _, category := range fundingCategories {
-		check := fundingCoverageCheck{Category: category, Status: "NOT_STATED", Reason: "Lecture intégrale", Evidence: &s.passage}
-		if category == "PREREQUISITES" || category == "STAGE" {
-			f := decision
-			if category == "PREREQUISITES" {
-				f = facts[1]
-			}
-			check.Status = "MATCH"
-			check.Evidence = &f.Evidence
-			check.Matches = []fundingMatch{{FactID: f.ID, CandidateText: f.Label}}
-		}
-		checks = append(checks, check)
-	}
-	report := &factCheckResult{Funding: &fundingCoverage{Applies: new(true), ProseConsistent: new(true), Checks: checks}}
-	require.NoError(t, validateScopedCoverage(report, facts, s, ""))
-	require.Error(t, validateFundingCoverage(report, facts))
-	for i, check := range checks {
-		if check.Category == "PREREQUISITES" {
-			checks[i] = fundingCoverageCheck{Category: check.Category, Status: "NOT_STATED", Reason: "Ignorée", Evidence: &s.passage}
-			require.Error(t, validateScopedCoverage(report, facts, s, ""))
-			checks[i] = check
-			check.Category = "PAYMENT_MODE"
-			require.Error(t, validateFundingCheck(check, nil, facts, s, ""))
-		}
-	}
-	for _, clause := range []string{"Le solde dépend du bilan.", "Sur présentation des pièces.", "Le paiement interviendra sous huitaine."} {
-		copyPages := []sourcePage{pages[0], pages[1]}
-		copyPages[0].text += " " + clause
-		require.Nil(t, eligibleScope(copyPages, r))
-		r.Summary = clause
-		require.Nil(t, eligibleScope(pages, r))
-		r.Summary = ""
-	}
-	pages[0].visual = true
-	require.Nil(t, eligibleScope(pages, r))
-	pages[0].visual = false
-	pages[1].text = strings.Replace(pages[1].text, "VOTANTS", "Une phrase inattendue. VOTANTS", 1)
-	require.Nil(t, eligibleScope(pages, r))
-}
-
 func TestDocumentConditionalNet(t *testing.T) {
 	const text = "La ville sollicite une aide de 20 €. Sous réserve de son attribution, le coût prévisionnel net serait de 80 €. Le plafond de 100 € est maintenu."
 	pages := []sourcePage{{text: text}}
@@ -210,23 +139,6 @@ func TestDocumentInstalment(t *testing.T) {
 	b.Evidence.Excerpt = strings.Replace(grant, "Centre social", "Centre culturel", 1)
 	pages[0].text = prior + " " + b.Evidence.Excerpt
 	require.False(t, validInstalment(a, b, pages))
-}
-
-func TestGrantFullArticle(t *testing.T) {
-	const article = "Article 1 : D'accorder un premier versement à valoir sur 2027, de 1 000 €."
-	scope := &grantScope{first: true, award: "amount", passage: shared.PDFPassage{Page: 2, Excerpt: "DÉCIDE " + article}}
-	facts := []shared.SourceFact{{ID: "amount", Label: "Montant accordé", Evidence: scope.passage}}
-	for _, q := range []string{article, scope.passage.Excerpt} {
-		passage := shared.PDFPassage{Page: 2, Excerpt: q}
-		row := fundingCoverageCheck{Category: "PAYMENT_MODE", Status: "MATCH", Matches: []fundingMatch{{FactID: "amount", CandidateText: "Montant accordé"}}, Evidence: &passage}
-		require.NoError(t, validateFundingCheck(row, nil, facts, scope, ""))
-		require.True(t, scope.accepts(fundingCoverageCheck{Category: "DEADLINE", Status: "NOT_STATED", Reason: "Lecture intégrale", Evidence: &passage}))
-		passage.Page = 1
-		require.Error(t, validateFundingCheck(row, nil, facts, scope, ""))
-	}
-	for _, q := range []string{"Article 1", "1 000 €.", strings.Replace(article, "2027", "2026", 1), "DÉCIDE DÉCIDE " + article} {
-		require.False(t, scope.sameAward(&shared.PDFPassage{Page: 2, Excerpt: q}))
-	}
 }
 
 func TestDocumentMotionRejected(t *testing.T) {
@@ -312,20 +224,9 @@ func TestExpenseControls(t *testing.T) {
 	id, err := scheduledExpense(pages, facts)
 	require.NoError(t, err)
 	require.Equal(t, "cap", id)
-	row := fundingCoverageCheck{Category: "PAYMENT_MODE", Status: "MATCH", Matches: []fundingMatch{{"part", first}, {"end", last}}, Evidence: &facts[1].Evidence}
-	require.NoError(t, validateFundingCheck(row, nil, facts, nil, id))
-	require.Error(t, validateFundingCheck(row, nil, facts, nil, ""))
 	facts[2].FinancialFactID = "aid"
-	require.Error(t, validateFundingCheck(row, nil, facts, nil, id))
 	_, err = scheduledExpense(pages, facts)
 	require.Error(t, err)
-}
-
-func TestRevisionCue(t *testing.T) {
-	for _, s := range []string{"montant révisable", "RÉVISION", "prix irrévisable", "prévision annuelle"} {
-		require.True(t, outstandingClause.MatchString(s))
-	}
-	require.False(t, outstandingClause.MatchString("TRÉVISE"))
 }
 
 func TestPrintedSubtotalsDoNotEstablishIdentity(t *testing.T) {
@@ -352,9 +253,13 @@ func TestPrintedSubtotalsDoNotEstablishIdentity(t *testing.T) {
 	require.Error(t, checkMoneyInventory(pages, &r))
 	r.CriticalFacts = append(r.CriticalFacts, shared.SourceFact{ID: "gap", Kind: "DISCREPANCY", Status: "INCERTAIN", Audience: "BRIEF", Label: "Fonction 123 – « Alpha » en 2024 et « Gamma » en 2025. Identité commune non établie.", Evidence: shared.PDFPassage{Page: 2, Excerpt: "Gamma"}})
 	require.NoError(t, checkMoneyInventory(pages, &r))
+	r.CriticalFacts[8].Label = "Alpha (2024) et Gamma (2025) figurent sous des libellés différents. Impossible de confirmer une identité commune."
+	require.NoError(t, checkMoneyInventory(pages, &r))
 	for _, change := range []func([]shared.SourceFact){
 		func(a []shared.SourceFact) { a[8].Audience = "SITE" },
-		func(a []shared.SourceFact) { a[8].Label = "Alpha et Gamma désignent la même association." },
+		func(a []shared.SourceFact) {
+			a[8].Label = "Alpha en 2024 et Gamma en 2025 désignent la même association."
+		},
 		func(a []shared.SourceFact) { a[7].Evidence.Page = 1 },
 		func(a []shared.SourceFact) { a[7].Evidence.Excerpt += " 15 €" },
 		func(a []shared.SourceFact) { a[7].Money.TotalOf = []string{"a2025", "a2025"} },
@@ -376,38 +281,11 @@ func TestPrintedSubtotalsDoNotEstablishIdentity(t *testing.T) {
 	}
 }
 
-func TestDistributionSilence(t *testing.T) {
-	const article = "Article 1 : Premier versement selon le tableau de répartition."
-	const rule = "Un quart du montant de référence."
-	pages := []sourcePage{{text: article, visual: true}, {text: rule, visual: true}}
-	r := shared.PDFResult{CriticalFacts: []shared.SourceFact{
-		{Kind: "DECISION", Evidence: shared.PDFPassage{Page: 1, Excerpt: article}},
-		{Kind: "CONDITION", Evidence: shared.PDFPassage{Page: 2, Excerpt: rule}},
-	}}
-	for i := 1; i <= 2; i++ {
-		r.CriticalFacts = append(r.CriticalFacts, shared.SourceFact{Money: &shared.SourceMoney{Category: "SUBVENTION", Role: "COMPOSANTE"}, Evidence: shared.PDFPassage{Page: i}})
-	}
-	s := distributionScope(pages, &r)
-	require.NotNil(t, s)
-	row := fundingCoverageCheck{Category: "DEADLINE", Status: "NOT_STATED", Evidence: &s.passage, Reason: "Examen des deux tableaux"}
-	require.True(t, s.accepts(row))
-	row.Category = "PREREQUISITES"
-	require.False(t, s.accepts(row))
-	require.False(t, s.tablesReviewed([]documentAxis{{ID: "B2", Pages: []int{1}}}))
-	require.True(t, s.tablesReviewed([]documentAxis{{ID: "B2", Pages: []int{1, 2}}}))
-	require.Nil(t, distributionScope(append(pages, sourcePage{visual: true, text: "Annexe"}), &r))
-	r.Summary = "Versement en janvier."
-	require.Nil(t, distributionScope(pages, &r))
-	r.Summary = ""
-	pages[1].text += " Paiement sous 30 jours."
-	require.Nil(t, distributionScope(pages, &r))
-}
-
 func TestExternalPDFPrivacy(t *testing.T) {
-	if err := externalPDFPrivacy([]sourcePage{{text: "Séance présidée par Mme la Maire."}}); err != nil {
+	if err := externalPDFPrivacy([]sourcePage{{text: "\ufffe Mme la Maire et M. le rapporteur. Respect du secret médical. Bureaux domiciliés à Bègles. Mairie 05 00 00 00 00 contact@example.org", visual: true}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, page := range []sourcePage{{text: "IBAN confidentiel"}, {text: "Annexe", visual: true}, {}} {
+	for _, page := range []sourcePage{{text: "IBAN confidentiel"}, {text: "Adresse personnelle", visual: true}, {text: "Dossier médical"}, {text: "Mme Exemple domiciliée à Bordeaux"}, {text: "FR76 0000 0000 0000 0000 0000 000"}, {}} {
 		if err := externalPDFPrivacy([]sourcePage{page}); err == nil {
 			t.Fatal("uncertain page passed")
 		}

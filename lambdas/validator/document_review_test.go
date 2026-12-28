@@ -132,7 +132,7 @@ func TestMixedSessionApproval(t *testing.T) {
 		t.Fatalf("missing %s", rule)
 	}
 	expect("S2_NEANT_CEILING")
-	rows[3].AnalysisData.Impacts = new("Ouverture de la médiathèque le dimanche.")
+	// No impact needs to be invented to clear a statistical warning.
 	verdict := check()
 	a, err := siteApproval(c, rows, verdict)
 	if err != nil || !a.Complete || len(a.Files) != 4 {

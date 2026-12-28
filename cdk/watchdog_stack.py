@@ -203,7 +203,6 @@ class WatchdogStack(Stack):
                 "DOCUMENT_REVIEW_PROVIDER": "sol",
                 "DOCUMENT_AUTHORIZATION": "council",
                 "DOCUMENT_API_COUNCIL": document_scope,
-                "DOCUMENT_FOOTER_SHA256": os.environ.get("DOCUMENT_FOOTER_SHA256", ""),
                 **sol_env,
                 "API_COUNCIL_MICRO_USD": api_limit,
                 "GEMINI_MODEL": worker_model,

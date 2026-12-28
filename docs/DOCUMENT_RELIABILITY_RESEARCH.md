@@ -2201,3 +2201,15 @@ Le Worker v3 demande un identifiant, une formulation autonome et une preuve (pag
 **Tests.** Parcours simulé jusqu’au Validator, au JSON du Publisher et au HTML de la lettre, avec reprise après interruption, refus répété sans troisième revue, empreinte périmée et doublons. Tests Go avec et sans PDFium, rendus web, banc local et compilation ARM64 réussis. Coût nul.
 
 **Décision.** Un seul essai isolé du §53 se justifie pour mesurer les admissions réelles, sur autorisation distincte. Plafonds proposés de 4 USD API et 0,20 USD AWS, précomptage et réservation avant chaque génération. Le scénario à 3,959 USD suppose trois secondes revues courtes au maximum et protège la part newsletter. Arrêt avant dépassement ou incident de confidentialité. Abandon si erreur critique admise, incompatibilité systémique de représentation ou moins de 10/12 après récupération. À 10 ou 11, production bloquée. Exiger 11 délibérations et une motion conformes aux PDF sans omission matérielle, Validator APPROVED, site conforme, lettre auditée et redélivrance sans doublon ni surcoût.
+
+## 60. Verdict du pilote décisionnel
+
+Contrat figé à `ad13bf9` sur la PR nº 24. Le manifeste autonome a retrouvé les onze délibérations et la motion avec les douze empreintes attendues.
+
+- **D08 admise réellement.** Sol a relevé l’omission du périmètre des équipements. Le Worker a appliqué le lot sourcé et a obtenu un avis favorable à la seconde revue intégrale. Le Validator a approuvé le site partiel et le Publisher a rendu un acte. L’article 21578, les cinq ans d’amortissement, le périmètre ajouté et les 38 voix pour concordent avec l’original.
+- **D10 retenue avant Sol.** Gemini a ajouté aux montants des liens vers des identifiants inexistants. Le contrôle Go a bloqué la fiche.
+- **D01 retenue avant Sol.** L’autorisation de signer est attestée par l’article 3. Le schéma accepte `DECISION` et `AUTORISE`, combinaison que Go rejette pour un acte adopté. Cette incompatibilité du contrat commun a déclenché l’arrêt. Neuf actes restent non traités et la newsletter n’a pas été générée.
+
+Trois extractions et deux revues Sol ont coûté **0,0736594 USD API estimés d’après les reçus**, pour **0,342375 USD réservés**. Le Worker a culminé à **385 Mio**. Pour 42,195 Gio·s, le calcul Lambda est estimé à 0,00127 USD au tarif prudent du pilote, hors opérations annexes. L’enveloppe AWS imputée reste sous 0,017 USD. Les ressources isolées ont été supprimées. Réponses, usages, états, rendu et preuve de nettoyage se trouvent dans l’archive privée `2026-11-16-s59-20261228235930`, vérifiée par SHA-256.
+
+**Option C écartée pour la production selon le critère d’abandon convenu.** Le cycle borné fonctionne sur D08. La couverture de la séance et la lettre complète restent non démontrées. Aucun autre essai engagé.

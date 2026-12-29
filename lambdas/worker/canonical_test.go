@@ -66,11 +66,11 @@ func TestArchiveComparison(t *testing.T) {
 		t.Skip("requires private November archives")
 	}
 	require.NotNil(t, inventoryReader)
-	var total, negative, ready, checked, canonicalReady, latestReady int
+	var total, negative, ready, checked, canonicalReady, latestReady, converted int
 	originals := map[string]bool{}
 	var views []shared.DeliberationView
 	simulation := t.TempDir()
-	for _, pattern := range []string{"pr24-real-*/verified", "s52-*", "s54-*", "s58-*", "s59-*"} {
+	for _, pattern := range []string{"pr24-real-*/verified", "s52-*", "s54-*", "s58-*", "s59-*", "s61-*"} {
 		paths, e := filepath.Glob(filepath.Join(dir, "2026-11-16-"+pattern, "finalc.json"))
 		require.NoError(t, e)
 		require.Len(t, paths, 1)
@@ -112,7 +112,7 @@ func TestArchiveComparison(t *testing.T) {
 			raw, e := shared.GeminiJSONText(a.Calls[0].Response)
 			require.NoError(t, e)
 			var d factDraft
-			latest := pattern == "s59-*"
+			latest := pattern == "s59-*" || pattern == "s61-*"
 			if latest || strings.HasPrefix(pattern, "s58") || strings.HasPrefix(pattern, "s54") {
 				require.True(t, shared.UniqueJSONKeys(raw))
 				require.NoError(t, decodePDFReview(raw, &d))
@@ -141,6 +141,11 @@ func TestArchiveComparison(t *testing.T) {
 			s := pdfSession{document: true}
 			require.NoError(t, s.indexDocument(t.Context(), pdf))
 			require.NoError(t, externalPDFPrivacy(s.inventory))
+			if latest || strings.HasPrefix(pattern, "s54") || strings.HasPrefix(pattern, "s58") {
+				if t.Run("converted/"+id, func(t *testing.T) { replayUnkeyed(t, s, pdf, raw) }) {
+					converted++
+				}
+			}
 			if latest {
 				if t.Run(id, func(t *testing.T) { replayDecisionPilot(t, s, a, pdf) }) {
 					latestReady++
@@ -347,16 +352,51 @@ func TestArchiveComparison(t *testing.T) {
 	require.True(t, slices.ContainsFunc(issues, func(v shared.Violation) bool {
 		return v.Rule == "S2_NEANT_CEILING" && v.Severity == shared.SeverityWarn
 	}))
-	require.Equal(t, 31, total)
+	require.Equal(t, 32, total)
 	if os.Getenv("WDC_REQUIRE_FULL_CORPUS") == "1" {
 		require.Len(t, originals, 12)
 		require.Equal(t, 15, negative)
 		require.Equal(t, total, checked)
 		require.Equal(t, 12, canonicalReady)
 		require.Equal(t, 27, ready)
-		require.Equal(t, 3, latestReady)
+		require.Equal(t, 4, latestReady)
+		require.Equal(t, 18, converted)
 	}
-	t.Logf("%d extracts, %d legacy refusals, %d PDF matches, %d ready including %d from §60", total, negative, checked, ready+latestReady, latestReady)
+	t.Logf("%d extracts, %d legacy refusals, %d PDF matches, %d ready including %d from §60/63", total, negative, checked, ready+latestReady, latestReady)
+}
+
+// Separate from the exact replay. Convert only transport fields of the
+// archived flat responses. Never keep a verdict across this conversion.
+func replayUnkeyed(t *testing.T, s pdfSession, pdf []byte, raw string) {
+	var wire struct {
+		Topic     string                       `json:"topic_tag"`
+		Principal *principalLink               `json:"principal,omitempty"`
+		Facts     []map[string]json.RawMessage `json:"critical_facts"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &wire))
+	for _, f := range wire.Facts {
+		var id string
+		require.NoError(t, json.Unmarshal(f["id"], &id))
+		if wire.Principal != nil && wire.Principal.ID == id {
+			f["direction"], _ = json.Marshal(wire.Principal.Direction)
+		}
+		if _, found := f["financial_fact_id"]; found {
+			require.NotNil(t, f["money"])
+			delete(f, "financial_fact_id")
+		}
+		delete(f, "id")
+		delete(f, "audience") // the projection already recomputes this field
+	}
+	wire.Principal = nil
+	b, e := json.Marshal(wire)
+	require.NoError(t, e)
+	result, e := s.prepare(t.Context(), factCheckResponse(string(b)), pdf)
+	require.NoError(t, e)
+	e = s.verifyWith(t.Context(), nil, pdf, result, solModel, func(_ context.Context, q documentRequest) (documentReply, error) {
+		return documentReply{}, fmt.Errorf("offline stop")
+	})
+	require.ErrorContains(t, e, "offline stop")
+	require.False(t, result.SourceFacts.Reviewed())
 }
 
 // Rebuild the corrected payload, but never bind a past PASS to a new request.
@@ -419,11 +459,12 @@ func TestCanonicalCitizenEvidence(t *testing.T) {
 
 func TestCanonicalOutcome(t *testing.T) {
 	schema := draftSchema()
-	require.Len(t, schema.Properties, 3)
-	shape := documentSchema()
+	require.Len(t, schema.Properties, 2)
+	shape := documentSchema([]shared.SourceFact{{ID: "f1"}})
 	item := schema.Properties["critical_facts"].Items
-	require.Equal(t, []string{"id", "label", "evidence"}, item.Required)
-	require.Equal(t, item, shape.Properties["findings"].Items.Properties["proposal"])
+	require.Equal(t, []string{"label", "evidence"}, item.Required)
+	require.Contains(t, item.Properties, "clauses")
+	require.Contains(t, item.Properties, "components")
 	require.NotContains(t, item.Properties, "vote")
 	require.NotContains(t, item.Properties, "audience")
 	_, err := strictShape(shape)
@@ -560,10 +601,12 @@ func TestAmountEvidenceRecovery(t *testing.T) {
 	} {
 		require.Equal(t, f, recoverFact(text, f))
 	}
-	for _, id := range []string{"existing", f.ID} {
-		candidate := f
+	candidate := f
+	candidate.FinancialFactID = "existing"
+	require.Equal(t, candidate, recoverFact(page, candidate))
+	for _, id := range []string{"", f.ID} {
 		candidate.FinancialFactID = id
-		require.Equal(t, candidate, recoverFact(page, candidate))
+		require.Equal(t, fixed, recoverFact(page, candidate))
 	}
 	clause := f
 	clause.Kind, clause.Money = "CONDITION", nil
@@ -621,13 +664,14 @@ func TestTransferRequiresUnambiguousRow(t *testing.T) {
 	require.Error(t, d.recoverTransfer([]sourcePage{p}))
 }
 
-// Both transports expose the same fields. Exercise their combinations against
+// Both transports use the same factual fields. Exercise their combinations against
 // the cross-field checks in the actual projection for both dispositions.
 func TestDraftFieldMatrix(t *testing.T) {
 	form := draftSchema().Properties["critical_facts"].Items
 	data, err := json.Marshal(draftSchema())
 	require.NoError(t, err)
-	strict, err := strictShape(documentSchema())
+	reviewFacts := []shared.SourceFact{{ID: "f1"}, {ID: "f2", Money: &shared.SourceMoney{Role: "COMPOSANTE"}}}
+	strict, err := strictShape(documentSchema(reviewFacts))
 	require.NoError(t, err)
 	schema, err := json.Marshal(strict)
 	require.NoError(t, err)
@@ -635,7 +679,20 @@ func TestDraftFieldMatrix(t *testing.T) {
 	fields := strict["properties"].(map[string]any)
 	findings := fields["findings"].(map[string]any)["items"].(map[string]any)
 	proposal := findings["properties"].(map[string]any)["proposal"].(map[string]any)
-	closed, e := strictShape(form)
+	for _, key := range []string{"id", "financial_fact_id", "total_of", "fact_id", "principal"} {
+		require.NotContains(t, string(data), `"`+key+`"`)
+		if strings.Contains(key, "_") {
+			require.NotContains(t, canonicalPrompt, key)
+		}
+	}
+	repair := draftFactSchema()
+	for _, field := range []string{"label", "evidence", "kind", "status", "comparison"} {
+		require.Equal(t, form.Properties[field], repair.Properties[field])
+	}
+	repair.Properties["id"] = schemaEnum([]string{"f1", "f2"})
+	repair.Properties["financial_fact_id"] = schemaEnum([]string{"f2"})
+	repair.Properties["money"].Properties["total_of"].Items = schemaEnum([]string{"f2"})
+	closed, e := strictShape(repair)
 	require.NoError(t, e)
 	closed["type"] = []string{"object", "null"}
 	require.Equal(t, closed, proposal)
@@ -757,4 +814,37 @@ func TestStrictSolOptionalFields(t *testing.T) {
 	var report documentReport
 	require.NoError(t, decodePDFReview(raw, &report))
 	require.Equal(t, shared.SourceFact{ID: "a", Label: "Objet", Evidence: shared.PDFPassage{Page: 1, Excerpt: "Objet"}}, *report.Findings[0].Proposal)
+}
+
+func TestExtractedGroups(t *testing.T) {
+	raw := `{"critical_facts":[
+        {"label":"Financement","evidence":{"page":1,"excerpt":"Financement"}},
+        {"label":"Aide","direction":"DÉPENSE","money":{"category":"SUBVENTION","role":"TOTAL","cents":300},"status":"ADOPTE","evidence":{"page":1,"excerpt":"Total 3 €"},
+          "clauses":[{"label":"Après signature","evidence":{"page":1,"excerpt":"Après signature"}}],
+          "components":[
+          {"label":"Alpha","evidence":{"page":1,"excerpt":"Alpha 1 €"},"status":"ADOPTE","money":{"role":"COMPOSANTE","category":"SUBVENTION","cents":100}},
+          {"label":"Beta","evidence":{"page":1,"excerpt":"Beta 2 €"},"status":"ADOPTE","money":{"role":"COMPOSANTE","category":"SUBVENTION","cents":200}}]},
+        {"label":"Autre aide","money":{"category":"SUBVENTION","role":"MONTANT","cents":300},"evidence":{"page":1,"excerpt":"Autre aide 3 €"}}
+    ]}`
+	s := pdfSession{document: true, inventory: []sourcePage{{text: "Financement Total 3 € Après signature Alpha 1 € Beta 2 € Autre aide 3 € VOTANTS : 10 VOIX Pour 10 ADOPTÉE À L'UNANIMITÉ", vote: &sourceVote{10, map[string]int{"Pour": 10}}}}}
+	r, e := s.canonicalResult(raw)
+	require.NoError(t, e)
+	facts := r.CriticalFacts
+	require.Equal(t, facts[1].ID, facts[2].FinancialFactID)
+	require.NotEqual(t, facts[5].ID, facts[2].FinancialFactID)
+	require.Equal(t, []string{facts[3].ID, facts[4].ID}, facts[1].Money.TotalOf)
+	require.EqualValues(t, 3, r.BudgetImpact)
+	require.Contains(t, r.Summary, "Après signature")
+	for _, change := range [][2]string{
+		{`"cents":200`, `"cents":201`},
+		{`"role":"TOTAL"`, `"role":"MONTANT"`},
+		{`"label":"Beta"`, `"label":"Beta","financial_fact_id":"f2"`},
+		{`"label":"Alpha"`, `"label":"Alpha","id":"f2"`},
+		{`"label":"Après signature"`, `"label":"Après signature","status":"INCERTAIN"`},
+		{`"label":"Autre aide"`, `"label":"Autre aide","direction":"DÉPENSE"`},
+		{`"category":"SUBVENTION","cents":100`, `"category":"SUBVENTION","period":"2025","cents":100`},
+	} {
+		_, e = s.canonicalResult(strings.Replace(raw, change[0], change[1], 1))
+		require.Error(t, e, change)
+	}
 }

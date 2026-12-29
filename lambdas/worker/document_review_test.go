@@ -91,8 +91,8 @@ func TestDocumentReview(t *testing.T) {
 		require.ErrorIs(t, h.handleRecord(t.Context(), msg, r, "local"), errFactCheckReview)
 		require.Nil(t, db.putItemInput)
 	}
-	require.NotContains(t, documentSchema().Properties, "axes")
-	require.NotContains(t, documentSchema().Properties, "checked_fields")
+	require.NotContains(t, documentSchema([]shared.SourceFact{{ID: "a"}}).Properties, "axes")
+	require.NotContains(t, documentSchema([]shared.SourceFact{{ID: "a"}}).Properties, "checked_fields")
 }
 
 func TestDocumentReviewHolds(t *testing.T) {
@@ -166,7 +166,7 @@ func TestOnlyCompleteRevisionsCanProceed(t *testing.T) {
 	d.Verdict = "FAIL"
 	d.Coverage[0].Status = "ISSUE"
 	fix := objection{Kind: "ERROR", Reason: "Objet erroné", Proposal: &r.CriticalFacts[0]}
-	extra := objection{Kind: "OMISSION", Reason: "Délai omis", Proposal: &shared.SourceFact{ID: "deadline"}}
+	extra := objection{Kind: "OMISSION", Reason: "Délai omis", Proposal: &shared.SourceFact{Label: "Délai"}}
 	for _, tc := range []struct {
 		findings []objection
 		repair   bool
@@ -174,6 +174,8 @@ func TestOnlyCompleteRevisionsCanProceed(t *testing.T) {
 		{nil, false}, {[]objection{extra}, false}, {[]objection{fix, extra}, true},
 		{[]objection{fix, fix}, false}, {[]objection{fix, {Kind: "UNCERTAIN", Reason: "Annexe illisible"}}, false},
 		{[]objection{fix, {Kind: "OMISSION", Reason: "Justificatif absent"}}, false},
+		{[]objection{fix, {Kind: "OMISSION", Reason: "Clause", Proposal: &shared.SourceFact{ID: "invented"}}}, false},
+		{[]objection{fix, {Kind: "OMISSION", Reason: "Clause", Proposal: &shared.SourceFact{FinancialFactID: "added_2"}}}, false},
 	} {
 		d.Findings = tc.findings
 		repair, err := d.check(r.CriticalFacts, 1)

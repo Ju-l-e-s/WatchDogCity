@@ -234,7 +234,7 @@ func exerciseRedelivery(t *testing.T, approve bool) {
 	pdf := syntheticTextPDF(text)
 	pages := []sourcePage{{text: text, vote: &sourceVote{10, map[string]int{"Pour": 10}}}}
 	inventoryReader = func(context.Context, []byte) ([]sourcePage, error) { return pages, nil }
-	candidate := `{"topic_tag":"Administration","critical_facts":[{"id":"decision","kind":"DECISION","label":"Abandon du projet","evidence":{"page":1,"excerpt":"Le conseil approuve le projet."}}]}`
+	candidate := `{"topic_tag":"Administration","critical_facts":[{"kind":"DECISION","label":"Abandon du projet","evidence":{"page":1,"excerpt":"Le conseil approuve le projet."}}]}`
 	s := pdfSession{document: true, inventory: pages, PDFSHA256: digest(pdf)}
 	r, err := s.prepare(t.Context(), factCheckResponse(candidate), pdf)
 	require.NoError(t, err)
@@ -242,11 +242,12 @@ func exerciseRedelivery(t *testing.T, approve bool) {
 	fix := r.CriticalFacts[0]
 	fix.Audience, fix.Status, fix.Label = "", "", "Approbation du projet"
 	report.Verdict = "FAIL"
-	impact := shared.SourceFact{ID: "scope", Kind: "CIVIC_SCOPE", Label: "Le projet prévoit un accès gratuit pour les habitants", Evidence: shared.PDFPassage{Page: 1, Excerpt: "Le projet prévoit un accès gratuit pour les habitants."}}
+	impact := shared.SourceFact{Kind: "CIVIC_SCOPE", Label: "Le projet prévoit un accès gratuit pour les habitants", Evidence: shared.PDFPassage{Page: 1, Excerpt: "Le projet prévoit un accès gratuit pour les habitants."}}
 	report.Findings = []objection{{Kind: "ERROR", Reason: "Sens inversé", Proposal: &fix}, {Kind: "OMISSION", Reason: "Accès omis", Proposal: &impact}}
 	report.Coverage[0].Status = "ISSUE"
 	negative, err := json.Marshal(report)
 	require.NoError(t, err)
+	impact.ID = "added_2"
 	final, err := (factDraft{Topic: "Administration", Facts: []shared.SourceFact{fix, impact}}).project(pages)
 	require.NoError(t, err)
 	second := simulatedReport(final, 1)

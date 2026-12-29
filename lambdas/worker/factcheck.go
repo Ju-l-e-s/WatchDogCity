@@ -61,15 +61,18 @@ type factCheckResult struct {
 	Funding       *fundingCoverage   `json:"funding_coverage,omitempty"`
 }
 
+func coverageSchema(id *genai.Schema) *genai.Schema {
+	return &genai.Schema{Type: genai.TypeArray, Items: &genai.Schema{Type: genai.TypeObject,
+		Required: []string{"fact_id", "status", "page"}, Properties: map[string]*genai.Schema{
+			"fact_id": id, "status": schemaEnum([]string{"CONFIRMED", "ISSUE"}), "page": {Type: genai.TypeInteger},
+		}}}
+}
+
 var factCheckSchema = &genai.Schema{
 	Type: genai.TypeObject,
 	Properties: map[string]*genai.Schema{
-		"checked_fields": {Type: genai.TypeArray, Items: schemaEnum(factCheckFields)},
-		"coverage": {Type: genai.TypeArray, Items: &genai.Schema{Type: genai.TypeObject,
-			Required: []string{"fact_id", "status", "page"}, Properties: map[string]*genai.Schema{
-				"fact_id": {Type: genai.TypeString}, "status": schemaEnum([]string{"CONFIRMED", "ISSUE"}),
-				"page": {Type: genai.TypeInteger},
-			}}},
+		"checked_fields":   {Type: genai.TypeArray, Items: schemaEnum(factCheckFields)},
+		"coverage":         coverageSchema(&genai.Schema{Type: genai.TypeString}),
 		"financial_checks": financialChecksSchema(),
 		"findings": {Type: genai.TypeArray, Items: &genai.Schema{Type: genai.TypeObject,
 			Required: []string{"kind", "field", "fact_id", "claim", "reason", "resolution"}, Properties: map[string]*genai.Schema{

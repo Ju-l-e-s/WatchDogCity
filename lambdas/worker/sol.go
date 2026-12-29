@@ -142,7 +142,7 @@ func solPost(ctx context.Context, client *http.Client, path string, body []byte,
 	if e != nil {
 		return fmt.Errorf("%w: Sol body: %s", errFactCheckIncomplete, solTransportCause(e))
 	}
-	if len(raw) >= 2<<20 || !uniqueKeys(string(raw)) || json.Unmarshal(raw, dst) != nil {
+	if len(raw) >= 2<<20 || !shared.UniqueJSONKeys(string(raw)) || json.Unmarshal(raw, dst) != nil {
 		return errFactCheckIncomplete
 	}
 	return nil

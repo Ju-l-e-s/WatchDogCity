@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"github.com/stretchr/testify/require"
 	"github.com/watchdog/shared"
 )
@@ -64,10 +66,11 @@ func TestArchiveComparison(t *testing.T) {
 		t.Skip("requires private November archives")
 	}
 	require.NotNil(t, inventoryReader)
-	var total, negative, ready, checked, canonicalReady int
+	var total, negative, ready, checked, canonicalReady, latestReady int
 	originals := map[string]bool{}
 	var views []shared.DeliberationView
-	for _, pattern := range []string{"pr24-real-*/verified", "s52-*", "s54-*", "s58-*"} {
+	simulation := t.TempDir()
+	for _, pattern := range []string{"pr24-real-*/verified", "s52-*", "s54-*", "s58-*", "s59-*"} {
 		paths, e := filepath.Glob(filepath.Join(dir, "2026-11-16-"+pattern, "finalc.json"))
 		require.NoError(t, e)
 		require.Len(t, paths, 1)
@@ -109,8 +112,9 @@ func TestArchiveComparison(t *testing.T) {
 			raw, e := shared.GeminiJSONText(a.Calls[0].Response)
 			require.NoError(t, e)
 			var d factDraft
-			if strings.HasPrefix(pattern, "s58") || strings.HasPrefix(pattern, "s54") {
-				require.True(t, uniqueKeys(raw))
+			latest := pattern == "s59-*"
+			if latest || strings.HasPrefix(pattern, "s58") || strings.HasPrefix(pattern, "s54") {
+				require.True(t, shared.UniqueJSONKeys(raw))
 				require.NoError(t, decodePDFReview(raw, &d))
 			} else {
 				g, e := parseGeminiResponse(raw)
@@ -137,6 +141,12 @@ func TestArchiveComparison(t *testing.T) {
 			s := pdfSession{document: true}
 			require.NoError(t, s.indexDocument(t.Context(), pdf))
 			require.NoError(t, externalPDFPrivacy(s.inventory))
+			if latest {
+				if t.Run(id, func(t *testing.T) { replayDecisionPilot(t, s, a, pdf) }) {
+					latestReady++
+				}
+				continue
+			}
 			for _, receipt := range a.Sol {
 				var rep archiveReport
 				require.NoError(t, decodePDFReview(receipt.Text, &rep))
@@ -283,6 +293,21 @@ func TestArchiveComparison(t *testing.T) {
 			if strings.HasPrefix(pattern, "s54") {
 				require.True(t, reached)
 				canonicalReady++
+				// Test-only hypothetical pass on *unapproved* historical content.
+				// This exercises serialization and rendering, never real eligibility.
+				sim := *r
+				reply, err := json.Marshal(simulatedReport(r, len(s.inventory)))
+				require.NoError(t, err)
+				require.NoError(t, s.verifyWith(t.Context(), nil, pdf, &sim, "simulation", func(_ context.Context, q documentRequest) (documentReply, error) {
+					return documentReply{Model: q.Model, Revision: q.Revision, Complete: true, JSON: string(reply)}, nil
+				}))
+				sim.FactCheckedAt = "2026-11-16T00:00:00Z"
+				db := &mockDDB{}
+				h := WorkerHandler{ddb: db}
+				require.NoError(t, h.handleRecord(t.Context(), SQSPayload{CouncilID: "offline", PDFURL: "https://example.invalid/" + id}, &sim, "simulation"))
+				item, err := attributevalue.MarshalMapJSON(db.putItemInput.Item)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(simulation, id+".sim"), item, 0600))
 				require.False(t, r.SourceFacts.Reviewed())
 				view := shared.DeliberationView{ID: id}
 				view.AnalysisData.Impacts = r.AnalysisData.Impacts
@@ -311,21 +336,65 @@ func TestArchiveComparison(t *testing.T) {
 		}
 	}
 	require.Len(t, views, 12)
+	runOfflineModules(t, simulation)
+	cmd := exec.CommandContext(t.Context(), "node", "--test", "../../scripts/localtest/rendering.test.js")
+	cmd.Env = append(os.Environ(), "WDC_SIMULATION_DIR="+simulation)
+	output, e := cmd.CombinedOutput()
+	require.NoError(t, e, string(output))
 	// The original responses contain no civic impact facts. They still
 	// raise a warning. This statistic grants no documentary approval.
 	issues := shared.ValidateStatistical(shared.CouncilView{TotalPdfs: 12, ProcessedPdfs: 12}, views, shared.Baseline{}, shared.DefaultQcConfig())
 	require.True(t, slices.ContainsFunc(issues, func(v shared.Violation) bool {
 		return v.Rule == "S2_NEANT_CEILING" && v.Severity == shared.SeverityWarn
 	}))
-	require.Equal(t, 28, total)
+	require.Equal(t, 31, total)
 	if os.Getenv("WDC_REQUIRE_FULL_CORPUS") == "1" {
 		require.Len(t, originals, 12)
 		require.Equal(t, 15, negative)
 		require.Equal(t, total, checked)
 		require.Equal(t, 12, canonicalReady)
 		require.Equal(t, 27, ready)
+		require.Equal(t, 3, latestReady)
 	}
-	t.Logf("%d extracts, %d refusals, %d PDF matches, %d ready", total, negative, checked, ready)
+	t.Logf("%d extracts, %d legacy refusals, %d PDF matches, %d ready including %d from §60", total, negative, checked, ready+latestReady, latestReady)
+}
+
+// Rebuild the corrected payload, but never bind a past PASS to a new request.
+func replayDecisionPilot(t *testing.T, s, archived pdfSession, pdf []byte) {
+	if len(archived.Sol) != 0 {
+		require.Len(t, archived.Sol, 2)
+		s.Sol, s.RevisionOf, s.Corrected = archived.Sol, archived.RevisionOf, archived.Corrected
+		require.NotEmpty(t, s.Corrected)
+	}
+	r, err := s.prepare(t.Context(), archived.Calls[0].Response, pdf)
+	require.NoError(t, err)
+	for _, f := range r.CriticalFacts {
+		if f.Kind == "DECISION" && f.Status == "AUTORISE" {
+			require.True(t, anchoredIn(s.inventory, f.Evidence))
+			require.Contains(t, r.Summary, f.Label)
+		}
+		if f.Money != nil {
+			require.Contains(t, r.Summary, f.Text())
+			require.Empty(t, f.FinancialFactID)
+			require.True(t, anchoredIn(s.inventory, f.Evidence))
+			require.True(t, proposedMoney(f))
+		}
+	}
+	var reached bool
+	err = s.verifyWith(t.Context(), nil, pdf, r, solModel, func(_ context.Context, q documentRequest) (documentReply, error) {
+		reached = true
+		if len(archived.Sol) > 0 {
+			var last documentReport
+			require.NoError(t, decodePDFReview(archived.Sol[1].Text, &last))
+			_, e := last.check(r.CriticalFacts, len(s.inventory))
+			require.NoError(t, e)
+			require.NotEqual(t, archived.Sol[1].Revision, q.Revision)
+		}
+		return documentReply{}, fmt.Errorf("offline stop")
+	})
+	require.ErrorContains(t, err, "offline stop")
+	require.True(t, reached)
+	require.False(t, r.SourceFacts.Reviewed())
 }
 
 func TestCanonicalCitizenEvidence(t *testing.T) {
@@ -350,10 +419,13 @@ func TestCanonicalCitizenEvidence(t *testing.T) {
 
 func TestCanonicalOutcome(t *testing.T) {
 	schema := draftSchema()
-	require.NotContains(t, schema.Properties["critical_facts"].Items.Properties, "vote")
 	require.Len(t, schema.Properties, 3)
 	shape := documentSchema()
-	require.Equal(t, []string{"id", "label", "evidence"}, schema.Properties["critical_facts"].Items.Required)
+	item := schema.Properties["critical_facts"].Items
+	require.Equal(t, []string{"id", "label", "evidence"}, item.Required)
+	require.Equal(t, item, shape.Properties["findings"].Items.Properties["proposal"])
+	require.NotContains(t, item.Properties, "vote")
+	require.NotContains(t, item.Properties, "audience")
 	_, err := strictShape(shape)
 	require.NoError(t, err)
 	require.NotNil(t, shape.Properties["findings"].Items.Properties["proposal"])
@@ -467,6 +539,44 @@ func TestCanonicalAmountSign(t *testing.T) {
 	require.False(t, proposedMoney(f))
 }
 
+func TestAmountEvidenceRecovery(t *testing.T) {
+	page := "Ajustement Projet Alpha 1,000.00 € - 200,000 € 500 €"
+	f := shared.SourceFact{ID: "value", Kind: "FINANCE", Label: "Variation", FinancialFactID: "missing",
+		Evidence: shared.PDFPassage{Page: 1, Cell: "Ajustement", Excerpt: "Projet Alpha ... - 200,000 € 500 €"},
+		Money:    &shared.SourceMoney{Role: "MONTANT", Category: "CP", Cents: new(int64(-20000000))}}
+	recoverFact := func(text string, candidate shared.SourceFact) shared.SourceFact {
+		d := factDraft{Facts: []shared.SourceFact{candidate, {ID: "existing"}}}
+		d.recoverAmountEvidence([]sourcePage{{text: text}})
+		return d.Facts[0]
+	}
+	fixed := recoverFact(page, f)
+	require.Empty(t, fixed.FinancialFactID)
+	require.Equal(t, "Projet Alpha 1,000.00 € - 200,000 € 500 €", fixed.Evidence.Excerpt)
+	require.Equal(t, fixed, recoverFact(page, fixed))
+	for _, text := range []string{
+		page + " Projet Alpha", page + " - 200,000 € 500 €",
+		strings.Replace(page, "1,000.00", "Projet Beta 1,000.00", 1),
+		strings.TrimPrefix(page, "Ajustement "), strings.Replace(page, "- 200", "+ 200", 1),
+	} {
+		require.Equal(t, f, recoverFact(text, f))
+	}
+	for _, id := range []string{"existing", f.ID} {
+		candidate := f
+		candidate.FinancialFactID = id
+		require.Equal(t, candidate, recoverFact(page, candidate))
+	}
+	clause := f
+	clause.Kind, clause.Money = "CONDITION", nil
+	require.Equal(t, clause, recoverFact(page, clause))
+	for _, n := range []int64{20000000, 100000} {
+		f.Money.Cents = new(n)
+		require.Equal(t, f, recoverFact(page, f))
+	}
+	f.Evidence.Excerpt = "200,000 €"
+	f.Money.Cents = new(int64(20000000))
+	require.Equal(t, f, recoverFact(page, f))
+}
+
 func TestCanonicalGuardrails(t *testing.T) {
 	pages := []sourcePage{{text: "Séance du 16 novembre 2026. Tarif 2,07 €. VOTANTS : 10 VOIX Pour 8 Abstentions 2 ADOPTÉE À LA MAJORITÉ", vote: &sourceVote{10, map[string]int{"Pour": 8, "Abstentions": 2}}}}
 	subject := shared.SourceFact{ID: "subject", Kind: "DECISION", Audience: "BRIEF", Status: "ADOPTE", Label: "Approbation du tarif", Evidence: shared.PDFPassage{Page: 1, Excerpt: "Tarif 2,07 €"}}
@@ -509,4 +619,142 @@ func TestTransferRequiresUnambiguousRow(t *testing.T) {
 	require.Len(t, d.Facts, 3)
 	*d.Facts[2].Money.Cents *= -1
 	require.Error(t, d.recoverTransfer([]sourcePage{p}))
+}
+
+// Both transports expose the same fields. Exercise their combinations against
+// the cross-field checks in the actual projection for both dispositions.
+func TestDraftFieldMatrix(t *testing.T) {
+	form := draftSchema().Properties["critical_facts"].Items
+	data, err := json.Marshal(draftSchema())
+	require.NoError(t, err)
+	strict, err := strictShape(documentSchema())
+	require.NoError(t, err)
+	schema, err := json.Marshal(strict)
+	require.NoError(t, err)
+	t.Logf("Gemini %d bytes, Sol %d bytes", len(data), len(schema))
+	fields := strict["properties"].(map[string]any)
+	findings := fields["findings"].(map[string]any)["items"].(map[string]any)
+	proposal := findings["properties"].(map[string]any)["proposal"].(map[string]any)
+	closed, e := strictShape(form)
+	require.NoError(t, e)
+	closed["type"] = []string{"object", "null"}
+	require.Equal(t, closed, proposal)
+	require.NotContains(t, string(schema), "anyOf")
+	require.NotContains(t, string(data), "anyOf")
+	require.Equal(t, sourceFactStatuses, form.Properties["status"].Enum)
+	require.NotContains(t, form.Properties["kind"].Enum, "VOTE")
+	require.Equal(t, sourceMoneyRoles, form.Properties["money"].Properties["role"].Enum)
+	require.Equal(t, sourceMoneyCategories, form.Properties["money"].Properties["category"].Enum)
+	quote := "Le conseil autorise le projet pour 2 €"
+	page := sourcePage{text: quote + " VOTANTS : 10 VOIX Pour 10 ADOPTÉE À L'UNANIMITÉ", vote: &sourceVote{10, map[string]int{"Pour": 10}}}
+	rejected := sourcePage{text: quote + " VOTANTS : 10 VOIX Pour 2 Contre 8 LA MOTION EST REJETÉE", vote: &sourceVote{10, map[string]int{"Pour": 2, "Contre": 8}}}
+	subject := shared.SourceFact{ID: "subject", Kind: "DECISION", Label: quote, Evidence: shared.PDFPassage{Page: 1, Excerpt: quote, Cell: "Projet"}}
+	amount := subject
+	amount.ID, amount.Kind = "amount", "FINANCE"
+	amount.Money = &shared.SourceMoney{Role: "MONTANT", Category: "DEPENSE", Cents: new(int64(200))}
+	f := subject
+	f.ID = "candidate"
+	count := 0
+	check := func(f shared.SourceFact, extra shared.SourceFact, want bool) {
+		t.Helper()
+		count++
+		if want {
+			require.Contains(t, form.Properties["kind"].Enum, f.Kind)
+		}
+		for _, rejectedVote := range []bool{false, true} {
+			p := page
+			if rejectedVote {
+				p = rejected
+			}
+			d := factDraft{Facts: []shared.SourceFact{subject, extra, f}}
+			_, e := d.project([]sourcePage{p})
+			admissible := want && (f.Status != "INCERTAIN" || f.Kind == "DISCREPANCY")
+			if f.Kind == "DECISION" && f.Status != "" && (f.Status == "PROPOSE") != rejectedVote {
+				admissible = false
+			}
+			if f.Money != nil && rejectedVote && f.Status != "" && f.Status != "PROPOSE" {
+				admissible = false
+			}
+			if (e == nil) != admissible {
+				t.Fatalf("rejected=%v expected=%v %s %s link=%s comparison=%v money=%+v: %v", rejectedVote, admissible, f.Kind, f.Status, f.FinancialFactID, f.Comparison != nil, f.Money, e)
+			}
+		}
+	}
+	for _, stage := range append([]string{""}, sourceFactStatuses...) {
+		f.Status = stage
+		for _, kind := range sourceFactKinds {
+			f.Kind = kind
+			for mask := range 8 {
+				f.Money, f.Comparison, f.FinancialFactID = nil, nil, ""
+				if mask&1 != 0 {
+					f.Money = amount.Money
+				}
+				if mask&2 != 0 {
+					f.Comparison = &shared.SourceComparison{Before: new(int64(100)), After: new(int64(200)), Printed: new(int64(50))}
+				}
+				if mask&4 != 0 {
+					f.FinancialFactID = amount.ID
+				}
+				want := mask == 0
+				switch kind {
+				case "VOTE":
+					want = false
+				case "DECISION":
+					want = mask == 0 && slices.Contains([]string{"", "ADOPTE", "AUTORISE", "PROPOSE", "INCERTAIN"}, stage)
+				case "DISCREPANCY":
+					want = mask == 2 || mask == 0 && stage == "INCERTAIN"
+				case "CONDITION", "EXECUTION":
+					want = mask == 0 || mask == 4
+				case "FINANCE":
+					want = mask == 1
+				}
+				check(f, amount, want)
+			}
+		}
+		f.Kind, f.FinancialFactID, f.Comparison = "FINANCE", "", nil
+		for _, category := range sourceMoneyCategories {
+			for _, role := range sourceMoneyRoles {
+				for _, basis := range []string{"", "par unité"} {
+					for _, parts := range [][]string{nil, {"amount"}} {
+						f.Money = &shared.SourceMoney{Role: role, Category: category, Cents: new(int64(200)), Basis: basis, TotalOf: parts}
+						part := amount
+						part.Money = &shared.SourceMoney{Role: "COMPOSANTE", Category: category, Cents: new(int64(200)), Basis: basis}
+						if parts != nil {
+							part.Status = stage
+						}
+						want := (role != "TARIF" || basis != "") && (parts == nil || role == "TOTAL")
+						if (category == "AP" || category == "CP") && (stage == "PAYE" || stage == "RECU" || stage == "REALISE") || role == "PLAFOND" && (stage == "PAYE" || stage == "RECU") {
+							want = false
+						}
+						check(f, part, want)
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d combinations, adopted and rejected", count)
+}
+
+func TestProposalAmountBoundaries(t *testing.T) {
+	f := shared.SourceFact{Evidence: shared.PDFPassage{Page: 1, Excerpt: "200 euros"}, Money: &shared.SourceMoney{Cents: new(int64(20000))}}
+	for _, prefix := range []string{"− ", "-", "1 ", "1", "12,"} {
+		require.False(t, supportedProposal([]sourcePage{{text: prefix + f.Evidence.Excerpt}}, f), prefix)
+	}
+	require.True(t, supportedProposal([]sourcePage{{text: "Cotisation 200 euros"}}, f))
+	f.Money = nil
+	f.Evidence.Excerpt = "Projet 7,179,457.12 - 200,000 € 6,479,457.12 €"
+	f.Comparison = &shared.SourceComparison{Before: new(int64(717945712)), After: new(int64(647945712)), Printed: new(int64(-20000000))}
+	pages := []sourcePage{{text: f.Evidence.Excerpt}}
+	require.True(t, supportedProposal(pages, f))
+	for _, wrong := range []int64{20000000, -70000000, 717945712} {
+		*f.Comparison.Printed = wrong
+		require.False(t, supportedProposal(pages, f))
+	}
+}
+
+func TestStrictSolOptionalFields(t *testing.T) {
+	raw := `{"verdict":"FAIL","pages":[1],"coverage":[{"fact_id":"a","page":1,"status":"ISSUE"}],"findings":[{"kind":"ERROR","reason":"objet","proposal":{"comparison":null,"evidence":{"cell":null,"excerpt":"Objet","page":1},"financial_fact_id":null,"id":"a","kind":null,"label":"Objet","money":null,"status":null}}]}`
+	var report documentReport
+	require.NoError(t, decodePDFReview(raw, &report))
+	require.Equal(t, shared.SourceFact{ID: "a", Label: "Objet", Evidence: shared.PDFPassage{Page: 1, Excerpt: "Objet"}}, *report.Findings[0].Proposal)
 }

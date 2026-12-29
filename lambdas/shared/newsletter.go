@@ -2,6 +2,7 @@ package shared
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,7 +44,7 @@ type ColdDeliberation struct {
 // GeminiDeps carries the credentials needed to call Gemini.
 type GeminiDeps struct {
 	Budget         *CouncilBudget
-	SaveDraft      func(context.Context, string) error
+	WithReply      func(ctx context.Context, stage, request string, generate func() (string, error)) (string, error)
 	APIKey         string
 	Model          string
 	FactCheckModel string
@@ -380,81 +381,25 @@ func computeColdNewsletterStats(cold []ColdDeliberation) coldNewsletterStats {
 
 // ── Gemini schema ─────────────────────────────────────────────────────────────
 
+// Request only the copy. Labels, counters and metadata come from the
+// approved source set, never from a second model classification.
+func newsletterItems(fields ...string) *genai.Schema {
+	props := map[string]*genai.Schema{}
+	for _, name := range fields {
+		props[name] = &genai.Schema{Type: genai.TypeString}
+	}
+	return &genai.Schema{Type: genai.TypeArray, Items: &genai.Schema{Type: genai.TypeObject, Properties: props, PropertyOrdering: fields, Required: fields}}
+}
+
 var newsletterSchema = &genai.Schema{
 	Type: genai.TypeObject,
 	Properties: map[string]*genai.Schema{
-		"email_subject":           {Type: genai.TypeString},
-		"council_title":           {Type: genai.TypeString},
-		"council_date":            {Type: genai.TypeString},
-		"main_issue":              {Type: genai.TypeString},
-		"budget_total":            {Type: genai.TypeString},
-		"has_global_budget":       {Type: genai.TypeBoolean},
-		"vote_climat":             {Type: genai.TypeString},
-		"climat_color":            {Type: genai.TypeString},
-		"vote_stats":              {Type: genai.TypeString},
-		"total_delibs_in_council": {Type: genai.TypeInteger},
-		"tensions": {
-			Type: genai.TypeArray,
-			Items: &genai.Schema{
-				Type: genai.TypeObject,
-				Properties: map[string]*genai.Schema{
-					"source_id":    {Type: genai.TypeString},
-					"title":        {Type: genai.TypeString},
-					"context":      {Type: genai.TypeString},
-					"impact":       {Type: genai.TypeString},
-					"budget":       {Type: genai.TypeString},
-					"has_budget":   {Type: genai.TypeBoolean},
-					"vote_details": {Type: genai.TypeString},
-				},
-				PropertyOrdering: []string{"source_id", "title", "context", "impact", "budget", "has_budget", "vote_details"},
-				Required:         []string{"source_id", "title", "context", "impact"},
-			},
-		},
-		"adopted": {
-			Type: genai.TypeArray,
-			Items: &genai.Schema{
-				Type: genai.TypeObject,
-				Properties: map[string]*genai.Schema{
-					"source_id":  {Type: genai.TypeString},
-					"tag":        {Type: genai.TypeString, Format: "enum", Enum: TopicTags},
-					"title":      {Type: genai.TypeString},
-					"context":    {Type: genai.TypeString},
-					"impact":     {Type: genai.TypeString},
-					"budget":     {Type: genai.TypeString},
-					"has_budget": {Type: genai.TypeBoolean},
-				},
-				PropertyOrdering: []string{"source_id", "tag", "title", "context", "impact", "budget", "has_budget"},
-				Required:         []string{"source_id", "tag", "title", "context", "impact"},
-			},
-		},
-		"briefs": {
-			Type: genai.TypeArray,
-			Items: &genai.Schema{
-				Type: genai.TypeObject,
-				Properties: map[string]*genai.Schema{
-					"source_id": {Type: genai.TypeString},
-					"tag":       {Type: genai.TypeString, Format: "enum", Enum: TopicTags},
-					"summary":   {Type: genai.TypeString},
-				},
-				PropertyOrdering: []string{"source_id", "tag", "summary"},
-				Required:         []string{"source_id", "tag", "summary"},
-			},
-		},
-		"next_meeting":   {Type: genai.TypeString},
-		"website_url":    {Type: genai.TypeString},
-		"total_councils": {Type: genai.TypeInteger},
-		"total_delibs":   {Type: genai.TypeInteger},
+		"tensions": newsletterItems("source_id", "title", "context", "impact", "budget"),
+		"adopted":  newsletterItems("source_id", "title", "context", "impact", "budget"),
+		"briefs":   newsletterItems("source_id", "summary"),
 	},
-	PropertyOrdering: []string{
-		"email_subject", "council_title", "council_date", "main_issue",
-		"budget_total", "has_global_budget", "vote_climat", "climat_color",
-		"vote_stats", "total_delibs_in_council", "tensions", "adopted", "briefs",
-		"next_meeting", "website_url", "total_councils", "total_delibs",
-	},
-	Required: []string{
-		"email_subject", "council_title", "council_date", "main_issue",
-		"tensions", "adopted", "briefs",
-	},
+	PropertyOrdering: []string{"tensions", "adopted", "briefs"},
+	Required:         []string{"tensions", "adopted", "briefs"},
 }
 
 // ── Prompt builder ────────────────────────────────────────────────────────────
@@ -478,51 +423,7 @@ func buildColdNewsletterPrompt(
 		"Tu n'es PAS journaliste : tu ne produis aucune ligne éditoriale, aucune interprétation politique, " +
 		"aucun adjectif d'appréciation. Tu transformes des faits structurés en phrases simples et neutres.\n")
 	sb.WriteString("Génère un objet JSON avec EXACTEMENT ce schéma (ne génère aucun texte en dehors) :\n\n")
-	sb.WriteString(`{
-  "email_subject": "laisse vide, imposé par le système",
-  "council_title": "copie verbatim du council_title fourni ci-dessous",
-  "council_date": "copie verbatim du council_date fourni ci-dessous",
-  "main_issue": "laisse vide, imposé par le système à partir des décisions adoptées sélectionnées",
-  "budget_total": "laisse vide : recettes, dépenses et cautions ne forment pas un total comparable",
-  "has_global_budget": false,
-  "vote_climat": "libellé calculé (fourni ci-dessous, copie verbatim)",
-  "climat_color": "code hex couleur (fourni ci-dessous, copie verbatim)",
-  "vote_stats": "résumé votes (fourni ci-dessous, copie verbatim)",
-  "total_delibs_in_council": 0,
-  "tensions": [
-    {
-      "source_id": "copie exacte de l'ID de la délibération fournie",
-      "title": "Reformulation neutre et factuelle du titre fourni ; pas d'accroche, pas d'adjectif évaluatif",
-      "context": "Neutre en 2 à 3 phrases maximum. Décris la décision votée et son contexte à partir des champs fournis. Réserve ses effets concrets distincts au champ impact.",
-      "impact": "Si le champ 'Impact' d'origine documente un effet concret pour les habitants, décris cet effet en 1 à 2 phrases, sans répéter le contexte ni la décision. Sinon, laisse ce champ vide. N'invente aucun effet.",
-      "budget": "X € (LAISSER VIDE '' SI IMPACT NUL)",
-      "has_budget": true,
-      "vote_details": "Y votes contre"
-    }
-  ],
-  "adopted": [
-    {
-      "source_id": "copie exacte de l'ID de la délibération fournie",
-      "tag": "Administration, Sport, Budget, Sécurité, Environnement, Mobilité, Social, Culture, Urbanisme ou Éducation",
-      "title": "Titre vulgarisé",
-      "context": "2 à 3 phrases maximum. Commence par la décision votée, puis ajoute le contexte utile. Ne répète pas l'effet pratique réservé au champ impact.",
-      "impact": "Décris en 1 à 2 phrases la mesure pratique ou chiffrée distincte pour les habitants : c'est le 'Concrètement'. Appuie-toi sur le champ 'Impact' fourni sans répéter la décision ou le contexte. Si aucun effet distinct n'est documenté, laisse ce champ vide.",
-      "budget": "X € (LAISSER VIDE '' SI IMPACT NUL)",
-      "has_budget": true
-    }
-  ],
-  "briefs": [
-    {
-      "source_id": "copie exacte de l'ID de la délibération fournie",
-      "tag": "Catégorie exacte",
-      "summary": "Résumé ultra-court (1 à 2 phrases). Factuel, neutre. Déduis uniquement des faits structurés."
-    }
-  ],
-  "next_meeting": "Date du prochain conseil (fourni ci-dessous, copie verbatim)",
-  "website_url": "https://lobservatoiredebegles.fr",
-  "total_councils": 0,
-  "total_delibs": 0
-}`)
+	sb.WriteString("Utilise les trois listes tensions, adopted et briefs, éventuellement vides. Dans toutes, source_id reprend exactement l’ID fourni. Dans les deux premières, donne un title factuel, un context de 2 à 3 phrases, impact et budget (chaînes vides si sans objet). Pour briefs, donne un summary de 1 à 2 phrases. Le système reprend directement les catégories, les décomptes et les métadonnées.\n")
 
 	sb.WriteString("\n\nCONSIGNES ÉDITORIALES ET LOGIQUES :\n")
 	sb.WriteString("- PRIORITÉ ABSOLUE : Tout texte avec des votes contre DOIT figurer dans 'tensions'. Une abstention seule peut y figurer seulement si un désaccord est explicitement documenté. Une abstention ne prouve pas qu'un débat a eu lieu.\n")
@@ -532,11 +433,10 @@ func buildColdNewsletterPrompt(
 	sb.WriteString("- LA DÉCISION / CONCRÈTEMENT : Dans adopted[], 'context' présente ce que le conseil a voté et le contexte utile. 'impact' décrit les effets prévus ou constatés que la source établit. Si la source ne permet pas d'ajouter un effet distinct, laisse 'impact' vide.\n")
 	sb.WriteString("- IMPACT DES VOTES NON UNANIMES : Dans tensions[], renseigne 'impact' dès qu'un effet concret pour les habitants est documenté dans le champ Impact de la source. Distingue cet effet du vote et du contexte. Si aucun effet citoyen n'est documenté, laisse 'impact' vide plutôt que d'inventer ou de répéter 'context'.\n")
 	sb.WriteString("- NOMBRE ET CHOIX DES ARTICLES : Choisis les articles selon l'intérêt concret pour les habitants, la portée des effets, la clarté du changement et le contexte documenté. Le montant d'un budget ne suffit pas à justifier un article. Les ajustements comptables sans effet concret documenté peuvent rester en brève. N'impose aucun nombre d'articles.\n")
-	sb.WriteString("- VULGARISATION INDEMNITÉS : Pour les indemnités des élus, explique simplement : 'Le conseil définit légalement la rémunération des élus pour leur travail, selon un barème national basé sur la taille de la ville'.\n")
 	sb.WriteString("- INTERDICTION ABSOLUE DU JARGON COMPTABLE ET LÉGAL : Bannis tout vocabulaire administratif, technocratique ou juridique brut. Pas de codes d'imputation (ex: Chapitres budgétaires, articles comptables). Ne cite pas d'articles de loi bruts, utilise plutôt 'Conformément à la loi...'. Vulgarise systématiquement tous les acronymes ou termes techniques lors de leur première apparition. Pour AP, explique 'enveloppe autorisée pour engager un projet sur plusieurs années' ; pour CP, explique 'somme que la Ville est autorisée à payer pendant une année donnée'. Ne dis pas que ces sommes ont été dépensées si le document décrit seulement des crédits prévus.\n")
 	sb.WriteString("- STYLE JOURNALISTIQUE PÉDAGOGIQUE : Traduis les termes administratifs complexes en langage clair. Par exemple, au lieu de parler de budget supplémentaire ou d'ajustements de crédits, explique : 'Le conseil ajuste les comptes en cours d'année pour modifier les crédits de l'année.' Évite les répétitions vides ou tautologiques (ne pas écrire 'le budget est concentré sur le budget').\n")
 	sb.WriteString("- CHIFFRES LISIBLES : Écris par exemple '1,2 million d’euros' pour 1 200 000 €. Conserve le montant exact, la date et les conditions importantes. Si la source donne un ordre de grandeur, conserve sa précision. Le champ budget contient uniquement un montant en euros entiers.\n")
-	sb.WriteString("- RECADRAGE DES TENSIONS : Ne qualifie jamais un vote non unanime de débat ou de controverse sans preuve explicite. Décris séparément les voix contre et les abstentions. N'y inclus jamais les procédures administratives obligatoires.\n")
+	sb.WriteString("- RECADRAGE DES TENSIONS : Ne qualifie jamais un vote non unanime de débat ou de controverse sans preuve explicite. Décris séparément les voix contre et les abstentions. Respecte la règle de classement par vote même pour une procédure obligatoire.\n")
 	sb.WriteString("- NEUTRALITÉ ET IMPACTS : Pour le champ 'impact', décris les conséquences concrètes et opérationnelles en te basant sur le champ 'Impact' d'entrée. Bannis absolument toutes les notions subjectives ou politiques partisanes (comme 'le bien-être', 'la sécurité', 'le confort', 'le dynamisme'). Si aucun impact concret n'est mentionné ou s'il vaut 'Néant', laisse le champ vide.\n")
 	sb.WriteString("- PÉDAGOGIE ET NEUTRALITÉ : Agis en traducteur neutre. Bannis le jargon juridique et administratif. N'utilise aucune formulation partisane.\n")
 	sb.WriteString("- ANCRAGE STRICT : N'ajoute AUCUNE information qui n'est pas présente dans les données structurées d'entrée. Zéro fait géographique, historique ou éditorial externe.\n")
@@ -547,7 +447,6 @@ func buildColdNewsletterPrompt(
 	sb.WriteString("- FORMULATION DU STADE : Si le Conseil a seulement approuvé une cession, un projet de bail ou une convention et autorisé sa signature, écris 'le conseil approuve la cession/le projet de bail/la convention' ou 'les terrains dont la cession est approuvée'. Conserve le mot 'projet' si la source l'emploie. N'écris pas 'terrains cédés', 'le bail est renouvelé' ou 'la convention est signée/reconduite' sans preuve de réalisation dans la source. Applique cette règle aussi aux brèves.\n")
 	sb.WriteString("- CHRONOLOGIE : Conserve les dates d'effet et les périodes indiquées dans la source. Des travaux décrits comme déjà réalisés ne doivent jamais être annoncés au futur. Évite le futur affirmatif pour un projet simplement prévu ou autorisé.\n")
 	sb.WriteString("- INTERDICTION FORMELLE : N'ajoute JAMAIS de liens HTML ou de texte 'En savoir plus' dans les champs context ou impact.\n")
-	sb.WriteString("- CATÉGORISATION STRICTE : Police et Vidéoprotection → Sécurité. Clubs sportifs → Sport.\n")
 	sb.WriteString("- AFFICHAGE CONDITIONNEL : Ne mentionne pas de budget ('0 €') si l'impact est nul. Laisse le champ budget vide.\n")
 	sb.WriteString("- VARIATIONS BUDGÉTAIRES : Lorsqu'un montant est essentiel à la décision, explique-le en langage courant avec le projet concerné et sa période. N'affirme pas un montant si les données se contredisent. Distingue les paiements prévus pour l'année et le budget autorisé sur plusieurs années. Laisse le champ budget vide pour ces décisions : le badge est calculé après rédaction. N'assimile pas une réduction du budget prévisionnel à une économie réalisée.\n")
 	sb.WriteString("- COUVERTURE : Dans un article, présente la décision et les faits qui permettent de la comprendre. Une brève conserve le stade, le chiffre, la condition ou le vote qui change le sens. Le système peut ajouter les faits structurés ARTICLE/BRIEF à la version finale. Le contexte, l'impact et la brève doivent respecter ces faits. Toute délibération signalée « portée citoyenne prioritaire » figure dans adopted[] ou tensions[], selon son vote.\n")
@@ -615,6 +514,32 @@ func writeNewsletterSourceFacts(sb *strings.Builder, d ColdDeliberation) {
 
 // ── Public generation entry point ─────────────────────────────────────────────
 
+// A saved reply belongs to exactly one prompt, model and schema. Parsing,
+// coverage and the final verdict still run on every delivery.
+func (deps GeminiDeps) newsletterJSON(ctx context.Context, client *genai.Client, stage, model, prompt string, cfg *genai.GenerateContentConfig) (string, error) {
+	generate := func() (string, error) {
+		attempts := 4
+		if deps.Budget != nil {
+			attempts = 1
+		}
+		resp, err := CallGeminiWithRetry(ctx, ObserveGemini(stage, model, cfg, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
+			return deps.Budget.Generate(ctx, client, stage, model, []*genai.Content{{Role: "user", Parts: []*genai.Part{{Text: prompt}}}}, cfg)
+		}), attempts)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", stage, err)
+		}
+		return GeminiJSONText(resp)
+	}
+	if deps.WithReply == nil {
+		return generate()
+	}
+	req, err := json.Marshal([]any{stage, model, prompt, cfg})
+	if err != nil {
+		return "", err
+	}
+	return deps.WithReply(ctx, stage, fmt.Sprintf("%x", sha256.Sum256(req)), generate)
+}
+
 // GenerateNewsletterParams calls Gemini with a sensory-deprived prompt (only
 // ColdDeliberation structured fields; no source prose) and returns the parsed,
 // post-processed NewsletterParams ready for Brevo. Circuit-breaker recording
@@ -642,33 +567,13 @@ func GenerateNewsletterParams(
 
 	cfg := GeminiJSONConfig(deps.Model, genai.ThinkingLevelLow, newsletterSchema, 32768)
 	for attempt := 0; attempt < 3; attempt++ {
-		resp, err := CallGeminiWithRetry(ctx, ObserveGemini("newsletter_write", deps.Model, cfg, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
-			return deps.Budget.Generate(ctx, client, "newsletter_write", deps.Model,
-				[]*genai.Content{{
-					Role:  "user",
-					Parts: []*genai.Part{{Text: prompt}},
-				}},
-				cfg,
-			)
-		}), 4)
-		if err != nil {
-			return nil, fmt.Errorf("gemini generate: %w", err)
-		}
-		raw, err := GeminiJSONText(resp)
+		raw, err := deps.newsletterJSON(ctx, client, "newsletter_write", deps.Model, prompt, cfg)
 		if err != nil {
 			return nil, err
-		}
-		if deps.SaveDraft != nil {
-			if err := deps.SaveDraft(ctx, raw); err != nil {
-				return nil, err
-			}
 		}
 		params, err := ParseNewsletterParams(raw)
 		if err == nil {
 			err = validateNewsletterSourceLinks(params, cold)
-		}
-		if err == nil {
-			err = validateNewsletterIntro(params)
 		}
 		if err == nil {
 			finalizeNewsletterParams(params, councilDate, cold, stats, nextMeeting, totalCouncils, totalDelibs)
@@ -795,6 +700,9 @@ func finalizeNewsletterParams(params *NewsletterParams, councilDate string,
 	for i := range params.Adopted {
 		item := &params.Adopted[i]
 		source := sources[item.SourceID]
+		if source.TopicTag != "" {
+			item.Tag = source.TopicTag
+		}
 		item.Context = addNewsletterFactLines(stripLinks(item.Context), newsletterFactLines(source, "adopted"))
 		item.Impact = stripLinks(item.Impact)
 		item.Budget, item.BudgetLabel = newsletterBudgetFields(item.Budget, item.SourceID, item.Context+" "+item.Impact, source, cold)
@@ -803,13 +711,22 @@ func finalizeNewsletterParams(params *NewsletterParams, councilDate string,
 	for i := range params.Briefs {
 		item := &params.Briefs[i]
 		source := sources[item.SourceID]
+		if source.TopicTag != "" {
+			item.Tag = source.TopicTag
+		}
 		if canonical, ok := reviewedBrief(source); ok {
 			item.Summary = canonical
 		} else {
 			item.Summary = addNewsletterFactLines(stripLinks(item.Summary), newsletterFactLines(source, "briefs"))
 		}
 	}
-	params.MainIssue = deterministicMainIssue(params)
+	// A background lead cannot serve as a headline. Fall back to the
+	// neutral introduction before the same complete factual audit.
+	if validateNewsletterIntro(params) != nil {
+		params.MainIssue = deterministicMainIssue(&NewsletterParams{})
+	} else {
+		params.MainIssue = deterministicMainIssue(params)
+	}
 
 }
 
@@ -899,6 +816,9 @@ func ParseNewsletterParams(raw string) (*NewsletterParams, error) {
 	// Normalize any floats in numeric integer fields.
 	raw = budgetFloatRe.ReplaceAllString(raw, "${1}${2}")
 
+	if !UniqueJSONKeys(raw) {
+		return nil, fmt.Errorf("unmarshal newsletter params: ambiguous JSON")
+	}
 	var p NewsletterParams
 	dec := json.NewDecoder(strings.NewReader(raw))
 	if err := dec.Decode(&p); err != nil {

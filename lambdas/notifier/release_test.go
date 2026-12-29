@@ -192,6 +192,12 @@ func TestOfflineCanonicalPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if params.TotalDelibsInCouncil == 12 {
+		if len(params.Adopted)+len(params.Tensions)+len(params.Briefs) != 12 || !strings.Contains(html, "Proposition rejetée") || !strings.Contains(html, "Explorer les 12 documents") || strings.Contains(html, "Prochain Conseil") || !strings.Contains(html, "30 votes contre") {
+			t.Fatal("missing rejection or vote")
+		}
+		return
+	}
 	if !strings.Contains(html, "Approbation du projet") || !strings.Contains(html, "accès gratuit pour les habitants") || strings.Contains(html, "Abandon du projet") {
 		t.Fatal("missing or stale newsletter content")
 	}

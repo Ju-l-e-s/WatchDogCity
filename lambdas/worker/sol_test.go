@@ -288,6 +288,15 @@ func exerciseRedelivery(t *testing.T, approve bool) {
 			body = `{"totalTokens":9200}`
 		case req.URL.Host == "fixture.invalid":
 			extracts++
+			var request struct {
+				Config struct {
+					Schema json.RawMessage `json:"responseSchema"`
+				} `json:"generationConfig"`
+			}
+			require.NoError(t, json.NewDecoder(req.Body).Decode(&request))
+			want, e := json.Marshal(draftSchema())
+			require.NoError(t, e)
+			require.JSONEq(t, string(want), string(request.Config.Schema))
 			body = fmt.Sprintf(`{"responseId":"fixture","modelVersion":%q,"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, factCheckModel(), candidate)
 		case req.URL.String() == solURL+"/input_tokens":
 			counts++
@@ -355,12 +364,20 @@ func exerciseRedelivery(t *testing.T, approve bool) {
 	row, err := attributevalue.MarshalMapJSON(db.delibs["source.pdf"])
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "row"), row, 0600))
+	runOfflineModules(t, dir)
+}
+
+func runOfflineModules(t *testing.T, dir string) {
+	t.Helper()
 	for _, mod := range []string{"validator", "publisher", "notifier"} {
 		cmd := exec.CommandContext(t.Context(), "go", "-C", "../"+mod, "test", "-count=1", "-run", "^TestOfflineCanonicalPipeline$", "-v", ".")
 		cmd.Env = append(os.Environ(), "WDC_SIMULATION_DIR="+dir, "GOPROXY=off", "AWS_EC2_METADATA_DISABLED=true", "AWS_LAMBDA_FUNCTION_NAME=", "API_COUNCIL_MICRO_USD=", "OPENAI_API_KEY=", "GEMINI_API_KEY=")
 		output, e := cmd.CombinedOutput()
 		require.NoError(t, e, string(output))
 		require.Contains(t, string(output), "--- PASS: TestOfflineCanonicalPipeline")
+		if mod == "validator" {
+			t.Log(string(output))
+		}
 	}
 
 }

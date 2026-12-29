@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -130,8 +129,8 @@ func parseNewsletterFactVerdict(raw string) error {
 	if err := dec.Decode(&verdict); err != nil {
 		return fmt.Errorf("parse newsletter fact check: %w", err)
 	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return fmt.Errorf("parse newsletter fact check: trailing data")
+	if !UniqueJSONKeys(raw) {
+		return fmt.Errorf("parse newsletter fact check: ambiguous JSON")
 	}
 	if verdict.Supported == nil || verdict.Issues == nil || (*verdict.Supported && len(verdict.Issues) > 0) {
 		return &NewsletterFactCheckError{}
@@ -203,14 +202,7 @@ func VerifyNewsletterFacts(ctx context.Context, deps GeminiDeps, cold []ColdDeli
 		model = GeminiFlashModel
 	}
 	cfg := GeminiJSONConfig(model, genai.ThinkingLevelMedium, newsletterFactSchema, 16384)
-	resp, err := CallGeminiWithRetry(ctx, ObserveGemini("newsletter_verify", model, cfg, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
-		return deps.Budget.Generate(ctx, client, "newsletter_verify", model,
-			[]*genai.Content{{Role: "user", Parts: []*genai.Part{{Text: prompt}}}}, cfg)
-	}), 4)
-	if err != nil {
-		return fmt.Errorf("newsletter fact check call: %w", err)
-	}
-	raw, err := GeminiJSONText(resp)
+	raw, err := deps.newsletterJSON(ctx, client, "newsletter_verify", model, prompt, cfg)
 	if err != nil {
 		return err
 	}

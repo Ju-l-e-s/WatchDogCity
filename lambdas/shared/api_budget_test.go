@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -77,5 +79,42 @@ func TestFullPDFBand(t *testing.T) {
 	b := CouncilBudget{DB: l, Table: "test", Council: "one", Document: "b", Hold: "lease", Owner: "owner"}
 	if b.Reserve(t.Context(), "pdf_extract", price) == nil || l.charged != 1 {
 		t.Fatal("over budget")
+	}
+}
+
+type lockedLedger struct {
+	sync.Mutex
+	*testLedger
+}
+
+func (l *lockedLedger) UpdateItem(ctx context.Context, u *dynamodb.UpdateItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
+	l.Lock()
+	defer l.Unlock()
+	return l.testLedger.UpdateItem(ctx, u, opts...)
+}
+
+func TestSimultaneousReservationsAndNewsletterHeadroom(t *testing.T) {
+	// Simulate DynamoDB atomic evaluation and both pilot Lambda limits.
+	t.Setenv("API_COUNCIL_MICRO_USD", "3511360")
+	l := &lockedLedger{testLedger: &testLedger{t, 3511360 - 32480, map[string]bool{}}}
+	b := CouncilBudget{DB: l, Table: "test", Council: "one", Hold: "lease", Owner: "worker"}
+	var wg sync.WaitGroup
+	var successes atomic.Int32
+	for i := range 32 {
+		wg.Go(func() {
+			doc := b
+			doc.Document = strconv.Itoa(i % 4)
+			if doc.Reserve(t.Context(), "pdf_extract", 32480) == nil {
+				successes.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if successes.Load() != 1 || l.charged != 3511360 {
+		t.Fatal("overspend")
+	}
+	t.Setenv("API_COUNCIL_MICRO_USD", "4000000")
+	if b.Reserve(t.Context(), "newsletter_write", geminiReservation(GeminiFlashModel, 40000, 32768)) != nil || b.Reserve(t.Context(), "newsletter_verify", geminiReservation(GeminiFlashModel, 40000, 16384)) != nil || l.charged != 4000000 {
+		t.Fatal("letter reserve lost")
 	}
 }

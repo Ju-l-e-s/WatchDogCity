@@ -167,13 +167,13 @@
                                         <table width="100%" border="0" cellspacing="0" cellpadding="0" style="text-align: center;">
                                             <tr>
                                                 <td style="font-size: 16px; color: #4B5563; padding-bottom: 20px; font-style: italic;">
-                                                    Ce message ne présente qu'une sélection de quelques délibérations marquantes. L'intégralité du conseil et l'ensemble des délibérations détaillées vous attendent sur l'Observatoire.
+                                                    Retrouvez les fiches détaillées et les documents officiels de la séance sur l’Observatoire.
                                                 </td>
                                             </tr>
                                             <tr>
                                                 <td>
                                                     <a href="{{.WebsiteURL}}" style="display: inline-block; background-color: #111827; color: #FFFFFF; text-decoration: none; font-weight: 600; font-size: 16px; padding: 18px 36px; border-radius: 6px;">
-                                                        Explorer les {{.TotalDelibsInCouncil}} délibérations
+                                                        Explorer les {{.TotalDelibsInCouncil}} documents
                                                     </a>
                                                 </td>
                                             </tr>
@@ -186,7 +186,7 @@
                             <table width="100%" border="0" cellspacing="0" cellpadding="0" bgcolor="#F9FAFB" style="border-top: 1px solid #E5E7EB;">
                                 <tr>
                                     <td style="padding: 35px 20px; text-align: left;">
-                                        <p style="margin: 0 0 15px 0; color: #374151; font-size: 15px; font-weight: 600;">Prochain Conseil : <span style="color: #111827;">{{.NextMeeting}}</span></p>
+                                        {{if .NextMeeting}}<p style="margin: 0 0 15px 0; color: #374151; font-size: 15px; font-weight: 600;">Prochain Conseil : <span style="color: #111827;">{{.NextMeeting}}</span></p>{{end}}
                                         <p style="margin: 0; color: #6B7280; font-size: 13px; line-height: 1.5;">Données publiques gratuites sourcées sur mairie-begles.fr</p>
                                         <p style="margin: 25px 0 0 0; color: #9CA3AF; font-size: 12px;">
                                             Vous recevez cet email car vous êtes inscrit à l'Observatoire.<br>

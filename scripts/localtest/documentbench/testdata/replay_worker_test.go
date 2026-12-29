@@ -49,7 +49,7 @@ func TestLocalReceipt(t *testing.T) {
 			require.NoError(t, err)
 		case solModel:
 			var response solResponse
-			require.True(t, uniqueKeys(string(raw)))
+			require.True(t, shared.UniqueJSONKeys(string(raw)))
 			require.NoError(t, json.Unmarshal(raw, &response))
 			text, err = response.message(response.Usage.Input, 12288)
 			require.NoError(t, err)

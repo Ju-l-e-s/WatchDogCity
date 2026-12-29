@@ -84,6 +84,20 @@ func validCents(c *int64) bool {
 	return c != nil && *c >= -limit && *c <= limit
 }
 
+func isCredit(category string) bool {
+	return category == "AP" || category == "CP"
+}
+
+func validMoneyStage(category, role, stage string) bool {
+	switch stage {
+	case "PAYE", "RECU":
+		return !isCredit(category) && role != "PLAFOND"
+	case "REALISE":
+		return !isCredit(category)
+	}
+	return true
+}
+
 func containsValue(values []string, value string) bool {
 	for _, v := range values {
 		if value == v {
@@ -103,9 +117,12 @@ func sameCount(a, b *int) bool {
 func validateCriticalFacts(r *GeminiResult) error {
 	return validateFacts(r, r.SourceFacts == nil || r.SourceFacts.Version != shared.DocumentReviewVersion)
 }
+
+const maxSourceFacts = 100
+
 func validateFacts(r *GeminiResult, legacy bool) error {
-	if len(r.CriticalFacts) == 0 || len(r.CriticalFacts) > 100 {
-		return fmt.Errorf("critical_facts requires 1–100 facts")
+	if len(r.CriticalFacts) == 0 || len(r.CriticalFacts) > maxSourceFacts {
+		return fmt.Errorf("critical_facts requires 1–%d facts", maxSourceFacts)
 	}
 	byID := make(map[string]*shared.SourceFact, len(r.CriticalFacts))
 	var decisions, publicDecisions, votes int
@@ -128,13 +145,12 @@ func validateFacts(r *GeminiResult, legacy bool) error {
 		}
 		if m := f.Money; m != nil {
 			if !validCents(m.Cents) || !containsValue(sourceMoneyCategories, m.Category) || !containsValue(sourceMoneyRoles, m.Role) ||
-				len(m.Basis) > 160 || len(m.Period) > 160 || len(m.TotalOf) > 100 ||
-				(m.Role == "TARIF" && strings.TrimSpace(m.Basis) == "") ||
-				(containsValue([]string{"AP", "CP"}, m.Category) && containsValue([]string{"PAYE", "RECU", "REALISE"}, f.Status)) {
+				len(m.Basis) > 160 || len(m.Period) > 160 || len(m.TotalOf) > maxSourceFacts ||
+				(m.Role == "TARIF" && strings.TrimSpace(m.Basis) == "") {
 				return fmt.Errorf("critical_facts %q: invalid financial amount, unit or stage", f.ID)
 			}
-			if m.Role == "PLAFOND" && (f.Status == "PAYE" || f.Status == "RECU") {
-				return fmt.Errorf("%w: critical_facts %q combines a ceiling and a completed transfer", errFactCheckReview, f.ID)
+			if !validMoneyStage(m.Category, m.Role, f.Status) {
+				return fmt.Errorf("%w: critical_facts %q: incompatible financial stage", errFactCheckReview, f.ID)
 			}
 		}
 		if v := f.Vote; v != nil {
@@ -178,7 +194,7 @@ func validateFacts(r *GeminiResult, legacy bool) error {
 		f := &r.CriticalFacts[i]
 		if f.FinancialFactID != "" {
 			amount := byID[f.FinancialFactID]
-			if (f.Kind != "CONDITION" && (legacy || f.Kind != "EXECUTION")) || amount == nil || amount.Money == nil {
+			if (!containsValue(clauseKinds, f.Kind) || legacy && f.Kind != "CONDITION") || amount == nil || amount.Money == nil {
 				return fmt.Errorf("critical_facts %q: financial_fact_id must link a clause to an existing amount", f.ID)
 			}
 			if f.Audience == "EXTRACTION" {

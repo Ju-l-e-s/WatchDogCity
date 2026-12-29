@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"strings"
 	"time"
@@ -103,4 +104,43 @@ func ObserveGemini(stage, model string, cfg *genai.GenerateContentConfig, call G
 		log.Print(string(line))
 		return resp, err
 	}
+}
+
+// encoding/json otherwise replaces the first verdict with the last one,
+// including case aliases. The typed decoder still checks shape and trailing data.
+func UniqueJSONKeys(raw string) bool {
+	d := json.NewDecoder(strings.NewReader(raw))
+	var value func() bool
+	value = func() bool {
+		token, err := d.Token()
+		if err != nil {
+			return false
+		}
+		open, container := token.(json.Delim)
+		if !container {
+			return true
+		}
+		keys := map[string]bool{}
+		for d.More() {
+			if open == '{' {
+				k, err := d.Token()
+				name, ok := k.(string)
+				name = strings.ToLower(name)
+				if err != nil || !ok || keys[name] {
+					return false
+				}
+				keys[name] = true
+			}
+			if !value() {
+				return false
+			}
+		}
+		_, err = d.Token()
+		return err == nil
+	}
+	if !value() {
+		return false
+	}
+	_, err := d.Token()
+	return err == io.EOF
 }

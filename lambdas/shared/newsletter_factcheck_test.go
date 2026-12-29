@@ -36,6 +36,8 @@ func TestParseNewsletterFactVerdict(t *testing.T) {
 		t.Fatalf("invalid JSON not rejected: %v", err)
 	}
 	for _, raw := range []string{
+		`{"supported":false,"Supported":true,"issues":[]}`,
+		`{"supported":true,"issues":[{}],"issues":[]}`,
 		`{"supported":true}`,
 		`{"supported":true,"issues":null}`,
 		`{"issues":[]}`,

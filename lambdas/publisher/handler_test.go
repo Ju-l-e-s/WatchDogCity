@@ -410,19 +410,28 @@ func TestOfflineCanonicalPipeline(t *testing.T) {
 		t.Skip("started by Worker simulation")
 	}
 	var c CouncilRecord
-	var d DeliberationRecord
-	for name, target := range map[string]any{"row": &d, "council": &c} {
-		b, e := os.ReadFile(filepath.Join(dir, name))
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.sim"))
+	single := len(paths) == 0
+	if single {
+		paths = []string{filepath.Join(dir, "row")}
+	}
+	var rows []DeliberationRecord
+	for _, file := range append(paths, filepath.Join(dir, "council")) {
+		b, e := os.ReadFile(file)
 		require.NoError(t, e)
 		item, e := attributevalue.UnmarshalMapJSON(b)
 		require.NoError(t, e)
-		require.NoError(t, attributevalue.UnmarshalMap(item, target))
-		if name == "row" {
-			d.fingerprint = shared.SiteFingerprint(item)
+		if filepath.Base(file) == "council" {
+			require.NoError(t, attributevalue.UnmarshalMap(item, &c))
+			continue
 		}
+		var d DeliberationRecord
+		require.NoError(t, attributevalue.UnmarshalMap(item, &d))
+		d.fingerprint = shared.SiteFingerprint(item)
+		rows = append(rows, d)
 	}
 	build := func() *DataJSON {
-		out, e := buildDataJSON(t.Context(), nil, []CouncilRecord{c}, map[string][]DeliberationRecord{c.CouncilID: {d}})
+		out, e := buildDataJSON(t.Context(), nil, []CouncilRecord{c}, map[string][]DeliberationRecord{c.CouncilID: rows})
 		require.NoError(t, e)
 		return out
 	}
@@ -431,9 +440,28 @@ func TestOfflineCanonicalPipeline(t *testing.T) {
 	require.False(t, out.Councils[0].Partial)
 	b, e := json.Marshal(out)
 	require.NoError(t, e)
-	require.Contains(t, string(b), "Approbation du projet")
-	require.NotContains(t, string(b), "Abandon du projet")
-	require.Contains(t, string(b), "accès gratuit pour les habitants")
-	d.fingerprint = "changed"
-	require.Empty(t, build().Councils)
+	if single {
+		require.Contains(t, string(b), "Approbation du projet")
+		require.NotContains(t, string(b), "Abandon du projet")
+		require.Contains(t, string(b), "accès gratuit pour les habitants")
+	} else {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "site.sim.json"), b, 0600))
+		require.Len(t, out.Councils[0].Deliberations, 12)
+		require.Equal(t, &ActCoverage{11, 11, 1, 1}, out.Councils[0].Coverage)
+		for _, d := range out.Councils[0].Deliberations {
+			require.NotEmpty(t, d.EssentialFacts)
+		}
+		require.Contains(t, string(b), "Proposition rejetée")
+	}
+	rows[0].fingerprint = "changed"
+	if single {
+		require.Empty(t, build().Councils)
+		return
+	}
+	partial := build().Councils[0]
+	require.True(t, partial.Partial)
+	require.Len(t, partial.Deliberations, 11)
+	for _, d := range partial.Deliberations {
+		require.NotEqual(t, rows[0].ID, d.ID)
+	}
 }

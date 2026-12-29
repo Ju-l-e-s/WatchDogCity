@@ -51,3 +51,16 @@ test('undocumented impacts stay hidden, documented exclusions stay visible', () 
     assert.doesNotMatch(row('Néant'), /Impacts concrets|Néant/);
     assert.match(row('Le tarif des familles reste inchangé.'), /Impacts concrets.*tarif des familles reste inchangé/s);
 });
+
+if (process.env.WDC_SIMULATION_DIR) test('private offline projection through the actual site renderer', () => {
+    const data = JSON.parse(fs.readFileSync(process.env.WDC_SIMULATION_DIR + '/site.sim.json', 'utf8'));
+    const rows = data.councils[0].deliberations;
+    assert.equal(rows.length, 12);
+    for (const row of rows) {
+        const html = render(row);
+        for (const fact of row.essential_facts) {
+            assert.ok(html.includes(app.escapeHTML(fact.text)), 'missing public fact');
+            assert.ok(html.includes('#page=' + fact.page + '"'), 'missing page link');
+        }
+    }
+});

@@ -154,3 +154,21 @@ func TestMixedSessionApproval(t *testing.T) {
 	expect("S7_INCOMPLETE_COUNCIL")
 	expect("S8_PDF_MANIFEST_MISMATCH")
 }
+
+func TestApprovalBindsIntakeDocument(t *testing.T) {
+	id := "A.pdf"
+	d := okDelibRec(id)
+	d.PDFURL = "https://example.invalid/" + id
+	d.fingerprint = strings.Repeat("a", 64)
+	d.SourceFacts = &shared.SourceFacts{PDFSHA256: strings.Repeat("b", 64)}
+	c := &councilRec{CouncilID: d.CouncilID, TotalPdfs: 1, ProcessedPdfs: 1, ExpectedPDFIDs: []string{id}, ApprovedPDF: map[string]string{d.PDFURL: d.SourceFacts.PDFSHA256}}
+	for _, match := range []bool{true, false} {
+		if !match {
+			c.ApprovedPDF[d.PDFURL] = strings.Repeat("c", 64)
+		}
+		a, err := siteApproval(c, []deliberationRec{d}, okVerdictApproved())
+		if err != nil || a.Complete != match || (a.Files[id] != "") != match {
+			t.Fatal("incorrect PDF binding", err)
+		}
+	}
+}

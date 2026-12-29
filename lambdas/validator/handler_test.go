@@ -278,7 +278,7 @@ func TestHandleQuarantine_Success(t *testing.T) {
 		t.Error("expected :v (violations JSON) to be non-empty")
 	}
 	// Verify ConditionalExpression
-	if *in.ConditionExpression != "qc_status = :validating" {
+	if *in.ConditionExpression != "qc_status = :validating AND qc_validation_until = :until" {
 		t.Errorf("ConditionExpression mismatch: %q", *in.ConditionExpression)
 	}
 	// Verify the update expression contains the expected fields
@@ -1732,19 +1732,34 @@ func TestCorrectedSentSessionPublishesOnly(t *testing.T) {
 	}
 }
 
-type simulatedLetter struct{ calls int }
+type simulatedLetter struct {
+	calls, counts int
+	draft         string
+	t             *testing.T
+}
 
 func (l *simulatedLetter) RoundTrip(req *http.Request) (*http.Response, error) {
+	respond := func(body string) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}
+	if !strings.Contains(req.URL.Path, shared.GeminiFlashModel) {
+		return nil, errors.New("wrong newsletter model")
+	}
+	if strings.HasSuffix(req.URL.Path, ":countTokens") {
+		l.counts++
+		return respond(`{"totalTokens":10000}`)
+	}
 	l.calls++
-	text := `{"adopted":[{"source_id":"source.pdf","tag":"Administration","title":"Approbation du projet","context":"Le conseil approuve le projet.","impact":"Le projet prévoit un accès gratuit pour les habitants.","budget":""}],"tensions":[],"briefs":[]}`
-	if strings.Contains(req.URL.Path, shared.GeminiFlashModel) {
-		b, _ := io.ReadAll(req.Body)
-		if !strings.Contains(string(b), "Approbation du projet") || strings.Contains(string(b), "Abandon du projet") {
+	b, _ := io.ReadAll(req.Body)
+	l.t.Logf("simulation newsletter request %d: %d bytes", l.calls, len(b))
+	text := l.draft
+	if l.calls == 2 {
+		if !strings.Contains(string(b), "TEXTE PUBLIC") || strings.Contains(string(b), "Abandon du projet") {
 			return nil, errors.New("stale newsletter")
 		}
 		text = `{"supported":true,"issues":[]}`
 	}
-	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, text)))}, nil
+	return respond(fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, text))
 }
 
 func TestOfflineCanonicalPipeline(t *testing.T) {
@@ -1752,32 +1767,93 @@ func TestOfflineCanonicalPipeline(t *testing.T) {
 	if dir == "" {
 		t.Skip("started by Worker simulation")
 	}
-	b, e := os.ReadFile(filepath.Join(dir, "row"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	row, e := attributevalue.UnmarshalMapJSON(b)
-	if e != nil {
-		t.Fatal(e)
-	}
+	t.Setenv("API_COUNCIL_MICRO_USD", "488640")
+	t.Setenv("DOCUMENT_API_COUNCIL", "offline")
 	c := okCouncilRec()
 	c.CouncilID = "offline"
-	c.TotalPdfs, c.ProcessedPdfs = 1, 1
-	c.ExpectedPDFIDs = []string{"source.pdf"}
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.sim"))
+	single := len(paths) == 0
+	if single {
+		paths = []string{filepath.Join(dir, "row")}
+	}
+	var items []map[string]ddbtypes.AttributeValue
+	c.ApprovedPDF = map[string]string{}
+	var draft shared.NewsletterParams
+	for _, path := range paths {
+		b, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		row, e := attributevalue.UnmarshalMapJSON(b)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var d deliberationRec
+		if e = attributevalue.UnmarshalMap(row, &d); e != nil {
+			t.Fatal(e)
+		}
+		c.ApprovedPDF[d.PDFURL] = d.SourceFacts.PDFSHA256
+		c.ExpectedPDFIDs = append(c.ExpectedPDFIDs, d.ID)
+		items = append(items, row)
+		if d.VoteContre != nil && *d.VoteContre > 0 {
+			draft.Tensions = append(draft.Tensions, shared.TensionItem{SourceID: d.ID, Title: d.Title, Context: d.Summary})
+		} else if single || d.SourceFacts.HasKind("CIVIC_SCOPE") {
+			draft.Adopted = append(draft.Adopted, shared.AdoptedItem{SourceID: d.ID, Title: d.Title, Tag: d.TopicTag, Context: "Le conseil approuve le projet."})
+		} else {
+			draft.Briefs = append(draft.Briefs, shared.BriefItem{SourceID: d.ID, Tag: d.TopicTag})
+		}
+	}
+	c.TotalPdfs, c.ProcessedPdfs = len(items), len(items)
+	body, e := json.Marshal(draft)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cache := map[string]map[string]ddbtypes.AttributeValue{}
+	charged := 0
+	interrupted := errors.New("interrupted before approval")
+	stop := true
 	db := &mockDDB{
-		getItemFn: func(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
-			return &dynamodb.GetItemOutput{Item: marshalCouncil(c)}, nil
+		getItemFn: func(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+			id := in.Key["council_id"].(*ddbtypes.AttributeValueMemberS).Value
+			if id == c.CouncilID {
+				return &dynamodb.GetItemOutput{Item: marshalCouncil(c)}, nil
+			}
+			return &dynamodb.GetItemOutput{Item: cache[id]}, nil
+		},
+		updateItemFn: func(_ context.Context, u *dynamodb.UpdateItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
+			v := u.ExpressionAttributeValues
+			if v[":raw"] != nil {
+				id := u.Key["council_id"].(*ddbtypes.AttributeValueMemberS).Value
+				cache[id] = map[string]ddbtypes.AttributeValue{"draft_json": v[":raw"], "draft_sha256": v[":digest"], "pdf_expires_at": v[":ttl"]}
+			}
+			if cost, ok := v[":cost"].(*ddbtypes.AttributeValueMemberN); ok {
+				var n int
+				fmt.Sscan(cost.Value, &n)
+				charged += n
+			}
+			if stop && v[":proof"] != nil {
+				return nil, interrupted
+			}
+			return &dynamodb.UpdateItemOutput{}, nil
 		},
 		queryFn: func(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
-			return &dynamodb.QueryOutput{Items: []map[string]ddbtypes.AttributeValue{row}}, nil
+			return &dynamodb.QueryOutput{Items: items}, nil
 		},
 		scanFn: func(context.Context, *dynamodb.ScanInput, ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
 			return &dynamodb.ScanOutput{}, nil
 		},
 	}
 	h := makeHandler(db, &mockLambda{}, nil)
-	l := &simulatedLetter{}
-	h.geminiDeps = shared.GeminiDeps{APIKey: "offline", Model: shared.PDFExtractionModel, FactCheckModel: shared.GeminiFlashModel, HTTPClient: &http.Client{Transport: l}}
+	l := &simulatedLetter{t: t, draft: string(body)}
+	h.geminiDeps = shared.GeminiDeps{APIKey: "offline", Model: shared.GeminiFlashModel, FactCheckModel: shared.GeminiFlashModel, HTTPClient: &http.Client{Transport: l}}
+	if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID}); !errors.Is(err, interrupted) {
+		t.Fatalf("expected interruption, got %v, calls %d", err, l.calls)
+	}
+	stop = false
+	db.updateItemCalls = nil
+	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+		items[i], items[j] = items[j], items[i]
+	}
 	if err := h.HandleRequest(t.Context(), ValidatorEvent{CouncilID: c.CouncilID}); err != nil {
 		t.Fatal(err)
 	}
@@ -1801,7 +1877,7 @@ func TestOfflineCanonicalPipeline(t *testing.T) {
 			t.Log(v[":v"])
 		}
 	}
-	if c.Site == nil || !c.Site.Complete || c.QcStatus != "APPROVED" || l.calls != 2 || proof == "" || proof != shared.NewsletterProof(c.CouncilID, c.Date, c.Site, params) || !strings.Contains(params, "Approbation du projet") {
+	if c.Site == nil || !c.Site.Complete || c.QcStatus != "APPROVED" || l.calls != 2 || proof == "" || proof != shared.NewsletterProof(c.CouncilID, c.Date, c.Site, params) || l.counts != 2 || charged != 488640 || len(cache) != 2 || (single && !strings.Contains(params, "Approbation du projet")) {
 		t.Fatalf("incomplete simulation %v %v %d", c.Site, c.QcStatus, l.calls)
 	}
 	if e = os.WriteFile(filepath.Join(dir, "letter"), []byte(params), 0600); e != nil {
@@ -1833,4 +1909,63 @@ func TestNewsletterStatisticalWarnings(t *testing.T) {
 			t.Fatal(bad.Rule)
 		}
 	}
+}
+
+func TestFinalizationUsesOriginalClaim(t *testing.T) {
+	db := &mockDDB{}
+	h := makeHandler(db, &mockLambda{}, nil)
+	c := okCouncilRec()
+	c.SentAt = "2026-12-20T15:37:00Z"
+	c.CampaignID = 59
+	if err := h.claimValidating(t.Context(), c.CouncilID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.releaseValidating(t.Context(), c.CouncilID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.handleQuarantine(t.Context(), c.CouncilID, okVerdictQuarantined()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.handleApproved(t.Context(), &c, nil, okVerdictApproved()); err != nil {
+		t.Fatal(err)
+	}
+	key := db.updateItemCalls[0].ExpressionAttributeValues[":until"].(*ddbtypes.AttributeValueMemberN).Value
+	for _, u := range db.updateItemCalls[1:4] {
+		if !strings.Contains(*u.ConditionExpression, "qc_validation_until = :until") || u.ExpressionAttributeValues[":until"].(*ddbtypes.AttributeValueMemberN).Value != key {
+			t.Fatal("unguarded completion")
+		}
+	}
+}
+
+func TestNewsletterReplyRejectsStaleAndCorrupt(t *testing.T) {
+	var saved map[string]ddbtypes.AttributeValue
+	db := &mockDDB{getItemFn: func(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+		return &dynamodb.GetItemOutput{Item: saved}, nil
+	}, updateItemFn: func(_ context.Context, u *dynamodb.UpdateItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
+		v := u.ExpressionAttributeValues
+		saved = map[string]ddbtypes.AttributeValue{"draft_json": v[":raw"], "draft_sha256": v[":digest"], "pdf_expires_at": v[":ttl"]}
+		return &dynamodb.UpdateItemOutput{}, nil
+	}}
+	h := makeHandler(db, &mockLambda{}, nil)
+	c := okCouncilRec()
+	c.Site = &shared.SiteApproval{Seen: 1}
+	calls := 0
+	get := func(request string, ok bool) {
+		t.Helper()
+		_, e := h.newsletterReply(t.Context(), &c, "newsletter_verify", request, func() (string, error) { calls++; return "receipt", nil })
+		if (e == nil) != ok || calls != 1 {
+			t.Fatal("stale reuse or new generation", e, calls)
+		}
+	}
+	get("a", true)
+	get("a", true)
+	get("b", false)
+	c.Site.Seen++
+	get("a", false)
+	c.Site.Seen--
+	saved["draft_json"] = &ddbtypes.AttributeValueMemberS{Value: "different"}
+	get("a", false)
+	saved["draft_json"] = &ddbtypes.AttributeValueMemberS{Value: "receipt"}
+	saved["pdf_expires_at"] = &ddbtypes.AttributeValueMemberN{Value: "1"}
+	get("a", false)
 }

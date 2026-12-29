@@ -87,12 +87,16 @@ func TestNewsletterMigrationReferenceOffline(t *testing.T) {
 	t.Setenv("API_COUNCIL_MICRO_USD", "488640")
 	ledger := &testLedger{t, 0, map[string]bool{}}
 	drafted := false
-	deps := GeminiDeps{SaveDraft: func(_ context.Context, raw string) error {
+	deps := GeminiDeps{WithReply: func(_ context.Context, stage, request string, generate func() (string, error)) (string, error) {
+		raw, err := generate()
+		if err != nil || stage != "newsletter_write" {
+			return raw, err
+		}
 		if !strings.Contains(raw, "D23-2026_113.pdf") {
 			t.Fatal("missing generated draft")
 		}
 		drafted = true
-		return nil
+		return raw, nil
 	}, Budget: &CouncilBudget{DB: ledger, Table: "test", Council: "C"}, APIKey: "offline-fixture", Model: PDFExtractionModel, FactCheckModel: GeminiFlashModel,
 		HTTPClient: &http.Client{Transport: geminiTransport(func(r *http.Request) (*http.Response, error) {
 			if strings.HasSuffix(r.URL.Path, ":countTokens") {

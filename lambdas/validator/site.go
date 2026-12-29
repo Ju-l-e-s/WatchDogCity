@@ -60,6 +60,20 @@ func siteApproval(c *councilRec, rows []deliberationRec, verdict shared.Verdict)
 			return nil, fmt.Errorf("site manifest mismatch")
 		}
 		seen[d.ID] = true
+		// A self-consistent reviewed packet for another document must not
+		// satisfy this manifest. Legacy councils may predate the pins.
+		if c.ApprovedPDF != nil {
+			if d.SourceFacts == nil {
+				continue
+			}
+			sha := d.SourceFacts.PDFSHA256
+			if d.SourceFacts.OriginalSHA256 != "" {
+				sha = d.SourceFacts.OriginalSHA256
+			}
+			if sha == "" || c.ApprovedPDF[d.PDFURL] != sha {
+				continue
+			}
+		}
 		if d.fingerprint != "" && !blocked[d.ID] {
 			a.Files[d.ID] = d.fingerprint
 		}

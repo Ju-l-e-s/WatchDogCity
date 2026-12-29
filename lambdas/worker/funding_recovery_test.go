@@ -235,7 +235,7 @@ func checkFundingAddition(t *testing.T, fresh bool) {
 	http.DefaultTransport = workerMigrationTransport(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, "fixture.invalid", req.URL.Host)
 		calls++
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, raw)))}, nil
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"modelVersion":%q,"responseId":"fixture","candidates":[{"finishReason":"STOP","content":{"parts":[{"text":%q}]}}]}`, factCheckModel(), raw)))}, nil
 	})
 	h := WorkerHandler{ddb: newConcurrentMock(1)}
 	msg := SQSPayload{CouncilID: "C", PDFURL: "A.pdf", owner: "worker"}

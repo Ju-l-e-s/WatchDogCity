@@ -503,3 +503,31 @@ func TestSeparateAnnualAmountsDoNotJustifySyntheticTotal(t *testing.T) {
 	require.Empty(t, r.BudgetNote)
 	require.Len(t, r.CriticalFacts, 2)
 }
+
+func TestHeldDocumentDoesNotStarveOtherActs(t *testing.T) {
+	db := newConcurrentMock(2)
+	h := WorkerHandler{ddb: db}
+	var batch events.SQSEvent
+	for _, id := range []string{"held.pdf", "other.pdf"} {
+		b, err := json.Marshal(SQSPayload{CouncilID: "offline", PDFURL: id, TotalPDFs: 2})
+		require.NoError(t, err)
+		batch.Records = append(batch.Records, events.SQSMessage{MessageId: id, Body: string(b)})
+	}
+	var calls []string
+	for range 2 {
+		resp, err := h.handleBatch(t.Context(), batch, func(_ context.Context, m SQSPayload) (*GeminiResult, []byte, error) {
+			calls = append(calls, m.PDFURL)
+			if m.PDFURL == "held.pdf" {
+				return nil, []byte("PDF"), errFactCheckReview
+			}
+			return verifiedGeminiResult("Titre", "Résumé"), nil, nil
+		})
+		require.NoError(t, err)
+		require.Empty(t, resp.BatchItemFailures)
+	}
+	require.Equal(t, []string{"held.pdf", "other.pdf"}, calls)
+	require.NotNil(t, db.council["pdf_review_held"])
+	require.Empty(t, db.pending)
+	require.Equal(t, 1, db.processed)
+	require.True(t, isCounted(db.delibs["other.pdf"]))
+}

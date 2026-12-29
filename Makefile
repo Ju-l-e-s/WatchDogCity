@@ -11,7 +11,7 @@ build:
 	cd lambdas/orchestrator && GOOS=linux GOARCH=arm64 go build $(LDFLAGS) -o bootstrap .
 	cd lambdas/orchestrator && zip -j ../../dist/orchestrator.zip bootstrap && rm bootstrap
 	# Worker
-	cd lambdas/worker && GOOS=linux GOARCH=arm64 go build $(LDFLAGS) -o bootstrap .
+	cd lambdas/worker && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags pdfium $(LDFLAGS) -o bootstrap .
 	cd lambdas/worker && zip -j ../../dist/worker.zip bootstrap && rm bootstrap
 	# Aggregator
 	cd lambdas/aggregator && go mod tidy && GOOS=linux GOARCH=arm64 go build $(LDFLAGS) -o bootstrap .

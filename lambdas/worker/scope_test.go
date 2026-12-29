@@ -95,6 +95,10 @@ func TestSingleGrantSignatureLink(t *testing.T) {
 		require.Equal(t, tc.want, r.CriticalFacts[1].FinancialFactID)
 		require.Empty(t, r.FactCheckModel)
 		r.CriticalFacts[1].FinancialFactID = ""
+		r.CriticalFacts[1].Status = ""
+		linkGrantSignature(t.Context(), syntheticTextPDF(tc.source), r)
+		require.Equal(t, tc.want, r.CriticalFacts[1].FinancialFactID)
+		r.CriticalFacts[1].FinancialFactID = ""
 		r.CriticalFacts = append(r.CriticalFacts, r.CriticalFacts[0])
 		linkGrantSignature(t.Context(), syntheticTextPDF(text), r)
 		require.Empty(t, r.CriticalFacts[1].FinancialFactID)

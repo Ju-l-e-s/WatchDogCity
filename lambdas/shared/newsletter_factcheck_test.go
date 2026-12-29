@@ -36,6 +36,8 @@ func TestParseNewsletterFactVerdict(t *testing.T) {
 		t.Fatalf("invalid JSON not rejected: %v", err)
 	}
 	for _, raw := range []string{
+		`{"supported":false,"Supported":true,"issues":[]}`,
+		`{"supported":true,"issues":[{}],"issues":[]}`,
 		`{"supported":true}`,
 		`{"supported":true,"issues":null}`,
 		`{"issues":[]}`,
@@ -110,5 +112,30 @@ func TestValidateNewsletterSourceLinks(t *testing.T) {
 				t.Fatalf("invalid mapping was accepted: %v", err)
 			}
 		})
+	}
+}
+
+func TestAllDocumentsRequiredIncludingUnanimousMotions(t *testing.T) {
+	cold := []ColdDeliberation{
+		{ID: "D01.pdf", Title: "Décision"},
+		{ID: "MOTION-2026_001.pdf", Title: "Demande de soutien", HasVote: true, Pour: intPtr(39), Impacts: "Néant"},
+		{ID: "MOTION-2026_002.pdf", Title: "Demande rejetée", HasVote: true, Pour: intPtr(9), Contre: intPtr(30), Impacts: "Néant"},
+	}
+	params := NewsletterParams{Briefs: []BriefItem{{SourceID: cold[0].ID}}, Tensions: []TensionItem{{SourceID: cold[2].ID}}}
+	if validateNewsletterSourceLinks(&params, cold) == nil {
+		t.Fatal("unanimous motion omitted")
+	}
+	params.Briefs = append(params.Briefs, BriefItem{SourceID: cold[1].ID})
+	if err := validateNewsletterSourceLinks(&params, cold); err != nil {
+		t.Fatal(err)
+	}
+	finalizeNewsletterParams(&params, "2026-12-14", cold, computeColdNewsletterStats(cold), "", 0, 0)
+	if params.TotalDelibsInCouncil != 3 || params.Tensions[0].VoteDetails != "30 votes contre" || params.Tensions[0].HasBudget || params.Tensions[0].Impact != "" {
+		t.Fatal("incorrect mixed session")
+	}
+	params.Tensions = nil
+	params.Adopted = []AdoptedItem{{SourceID: cold[2].ID}}
+	if validateNewsletterSourceLinks(&params, cold) == nil {
+		t.Fatal("motion with opposition filed as adopted")
 	}
 }

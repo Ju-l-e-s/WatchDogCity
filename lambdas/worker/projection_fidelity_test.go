@@ -361,6 +361,7 @@ func TestAPCPChangeEvidence(t *testing.T) {
 		r.BudgetChanges[i].Label = factInReplay(t, r.CriticalFacts, id).Label
 	}
 	requireAPCPReference(t, r)
+	require.Subset(t, shared.ProjectChanges(r.CriticalFacts), r.BudgetChanges)
 	require.NoError(t, shared.ValidateChangeEvidence(r.BudgetChanges, r.CriticalFacts))
 	for name, mutate := range map[string]func(*shared.BudgetChange){
 		"scope":     func(c *shared.BudgetChange) { c.Scope = "AP" },

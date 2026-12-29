@@ -194,8 +194,8 @@ func TestCallFactCheckWithResponseRetry(t *testing.T) {
 }
 
 func TestExtractionAndFactCheckPromptsAlignOnVoteAndBudgetSemantics(t *testing.T) {
-	assert.Contains(t, deliberationPrompt, "voix contre ou des abstentions")
-	assert.Contains(t, deliberationPrompt, "ni voix contre ni abstention")
+	assert.Contains(t, extractionCore, "Un compteur absent reste null")
+	assert.NotContains(t, deliberationPrompt, "Aucun désaccord")
 	assert.Contains(t, factCheckPrompt, "indicateur historique")
 	assert.Contains(t, deliberationPrompt, "Une dépense ou une recette autorisée n'est pas à elle seule un montant chiffré")
 	assert.Contains(t, factCheckPrompt, "seules abstentions")

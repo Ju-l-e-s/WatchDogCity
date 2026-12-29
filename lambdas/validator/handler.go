@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -50,6 +51,9 @@ type lambdaAPI interface {
 // ── Deps ──────────────────────────────────────────────────────────────────────
 
 type ValidatorHandler struct {
+	// HandleRequest takes a per-invocation copy. Even cleanup after timeout
+	// must not release a successor's VALIDATING claim.
+	validatingUntil    int64
 	ddb                ddbAPI
 	lambdaClient       lambdaAPI
 	councilsTable      string
@@ -74,9 +78,11 @@ type councilRec struct {
 	ProcessedPdfs        int                  `dynamodbav:"processed_pdfs"`
 	QcStatus             string               `dynamodbav:"qc_status"`
 	QcAttempts           int                  `dynamodbav:"qc_attempts"`
+	ApprovedPDF          map[string]string    `dynamodbav:"approved_pdf_sha256,omitempty"`
 	ExpectedPDFIDs       []string             `dynamodbav:"expected_pdf_ids"`
 	PublishPending       bool                 `dynamodbav:"qc_publish_pending"`
 	DraftPending         bool                 `dynamodbav:"qc_draft_pending"`
+	SentAt               string               `dynamodbav:"newsletter_sent_at,omitempty"`
 	CampaignID           int                  `dynamodbav:"newsletter_campaign_id"`
 	DispatchPending      bool                 `dynamodbav:"qc_dispatch_pending"`
 	NewsletterParamsJSON string               `dynamodbav:"newsletter_params_json"`
@@ -124,7 +130,7 @@ type deliberationRec struct {
 
 // ── Handler ───────────────────────────────────────────────────────────────────
 
-func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEvent) (resultErr error) {
+func (h ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEvent) (resultErr error) {
 	councilID := event.CouncilID
 	if strings.HasPrefix(councilID, "metadata#") {
 		return nil
@@ -152,7 +158,7 @@ func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEve
 							h.requestPublication(ctx, councilID)
 						}
 						// Brevo may have accepted the original preview. Recover only the draft.
-						if approved.DraftPending && approved.CampaignID == 0 && (approved.Category == "" || approved.Category == "Conseil municipal") {
+						if approved.DraftPending && approved.SentAt == "" && approved.CampaignID == 0 && (approved.Category == "" || approved.Category == "Conseil municipal") {
 							payload, _ := json.Marshal(map[string]any{"council_id": councilID, "draft_only": true})
 							_, err := h.lambdaClient.Invoke(ctx, &awslambda.InvokeInput{FunctionName: aws.String(h.notifierFnName), InvocationType: lambdatypes.InvocationTypeEvent, Payload: payload})
 							return err
@@ -160,6 +166,9 @@ func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEve
 						return nil
 					}
 					if approved.QcStatus == "APPROVED" && approved.DispatchPending {
+						if approved.SentAt != "" {
+							return h.dispatchApproved(ctx, &approved, nil)
+						}
 						var params shared.NewsletterParams
 						if err := json.Unmarshal([]byte(approved.NewsletterParamsJSON), &params); err != nil {
 							return err
@@ -252,6 +261,26 @@ func (h *ValidatorHandler) HandleRequest(ctx context.Context, event ValidatorEve
 	return h.handleApproved(ctx, council, deliberationViews, verdict)
 }
 
+// Aggregate drift does not establish an error in a reviewed document.
+// Keep other warnings (including leaked markup) blocking for the letter.
+func newsletterChecksOK(v shared.Verdict) bool {
+	if v.Status != "APPROVED" {
+		return false
+	}
+	for _, issue := range v.Violations {
+		if issue.Severity != shared.SeverityWarn {
+			return false
+		}
+		switch issue.Rule {
+		case "S2_NEANT_CEILING", "S3_NEANT_DRIFT", "S4_TAG_COLLAPSE":
+			log.Printf("statistical warning %s: %s", issue.Rule, issue.Detail)
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // refreshApprovedNewsletter reruns the same QC and newsletter generator for an
 // already approved, unsent council. It preserves APPROVED and never invokes the
 // Publisher or Notifier; a separate Notifier run can use the refreshed params.
@@ -259,6 +288,9 @@ func (h *ValidatorHandler) refreshApprovedNewsletter(ctx context.Context, counci
 	council, err := h.fetchCouncil(ctx, councilID)
 	if err != nil {
 		return fmt.Errorf("fetch council %s: %w", councilID, err)
+	}
+	if council.SentAt != "" || council.CampaignID != 0 {
+		return errors.New("already sent newsletter cannot be refreshed")
 	}
 	if council.QcStatus != "APPROVED" || council.Category != "Conseil municipal" {
 		return fmt.Errorf("newsletter refresh requires an APPROVED Conseil municipal")
@@ -306,14 +338,14 @@ func (h *ValidatorHandler) refreshApprovedNewsletter(ctx context.Context, counci
 			"council_id": &types.AttributeValueMemberS{Value: councilID},
 		},
 		UpdateExpression:    aws.String("SET newsletter_params_json = :params, newsletter_proof = :proof, newsletter_checks_ok = :checks"),
-		ConditionExpression: aws.String("qc_status = :approved AND attribute_not_exists(newsletter_sent_at) AND attribute_not_exists(newsletter_reserved) AND attribute_not_exists(newsletter_pending_at)"),
+		ConditionExpression: aws.String("qc_status = :approved AND attribute_not_exists(newsletter_sent_at) AND attribute_not_exists(newsletter_campaign_id) AND attribute_not_exists(newsletter_reserved) AND attribute_not_exists(newsletter_pending_at)"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":params":   &types.AttributeValueMemberS{Value: string(paramsJSON)},
 			":approved": &types.AttributeValueMemberS{Value: "APPROVED"},
 		},
 	}
 	update.ExpressionAttributeValues[":proof"] = &types.AttributeValueMemberS{Value: shared.NewsletterProof(council.CouncilID, council.Date, council.Site, string(paramsJSON))}
-	update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && len(verdict.Violations) == 0}
+	update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && newsletterChecksOK(verdict)}
 	if err := guardApprovedDocuments(update, council); err != nil {
 		return err
 	}
@@ -332,6 +364,7 @@ func (h *ValidatorHandler) claimValidating(ctx context.Context, councilID string
 	if !ok {
 		until = time.Now().Add(10 * time.Minute)
 	}
+	h.validatingUntil = until.UnixMilli()
 	_, err := h.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName: aws.String(h.councilsTable),
 		Key: map[string]types.AttributeValue{
@@ -346,7 +379,7 @@ func (h *ValidatorHandler) claimValidating(ctx context.Context, councilID string
 			":max":        &types.AttributeValueMemberN{Value: "5"},
 			":one":        &types.AttributeValueMemberN{Value: "1"},
 			":now":        &types.AttributeValueMemberN{Value: fmt.Sprint(time.Now().UnixMilli())},
-			":until":      &types.AttributeValueMemberN{Value: fmt.Sprint(until.UnixMilli())},
+			":until":      &types.AttributeValueMemberN{Value: fmt.Sprint(h.validatingUntil)},
 		},
 	})
 	if err != nil {
@@ -372,12 +405,13 @@ func (h *ValidatorHandler) handleQuarantine(ctx context.Context, councilID strin
 			"council_id": &types.AttributeValueMemberS{Value: councilID},
 		},
 		UpdateExpression:    aws.String("SET qc_status = :q, qc_violations = :v, qc_validated_at = :ts"),
-		ConditionExpression: aws.String("qc_status = :validating"),
+		ConditionExpression: aws.String("qc_status = :validating AND qc_validation_until = :until"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":q":          &types.AttributeValueMemberS{Value: "QUARANTINED"},
 			":v":          &types.AttributeValueMemberS{Value: string(violationsJSON)},
 			":ts":         &types.AttributeValueMemberS{Value: ts},
 			":validating": &types.AttributeValueMemberS{Value: "VALIDATING"},
+			":until":      &types.AttributeValueMemberN{Value: fmt.Sprint(h.validatingUntil)},
 		},
 	})
 	if err != nil {
@@ -385,7 +419,7 @@ func (h *ValidatorHandler) handleQuarantine(ctx context.Context, councilID strin
 		if !errors.As(err, &ccfe) {
 			return fmt.Errorf("write quarantine for %s: %w", councilID, err)
 		}
-		log.Printf("council %s: quarantine already written", councilID)
+		return nil // Lost the lease or already finalized.
 	}
 
 	// EMF requires one JSON object per line without the Go logger timestamp.
@@ -406,7 +440,12 @@ func (h *ValidatorHandler) handleApproved(
 	delibs []shared.DeliberationView,
 	verdict shared.Verdict,
 ) error {
-	params, err := h.generateNewsletterParams(ctx, council, delibs)
+	// A corrected, already mailed session still passes document QC and publication.
+	var params *shared.NewsletterParams
+	var err error
+	if council.SentAt == "" {
+		params, err = h.generateNewsletterParams(ctx, council, delibs)
+	}
 	if err != nil {
 		var factErr *shared.NewsletterFactCheckError
 		if errors.As(err, &factErr) {
@@ -466,27 +505,37 @@ func (h *ValidatorHandler) handleApproved(
 			"council_id": &types.AttributeValueMemberS{Value: council.CouncilID},
 		},
 		UpdateExpression: aws.String(
-			"SET qc_status = :a, qc_validated_at = :ts, newsletter_params_json = :p" +
-				", qc_completeness_version = :cv, newsletter_proof = :proof, newsletter_checks_ok = :checks" +
-				", qc_neant_rate = :nr, qc_budget_total = :bt, qc_dispatch_pending = :yes, qc_publish_pending = :publish, qc_draft_pending = :draft REMOVE qc_validation_until",
+			"SET qc_status = :a, qc_validated_at = :ts, qc_completeness_version = :cv" +
+				", qc_neant_rate = :nr, qc_budget_total = :bt, qc_dispatch_pending = :yes, qc_publish_pending = :publish, qc_draft_pending = :draft",
 		),
-		ConditionExpression:                 aws.String("qc_status = :validating AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)"),
+		ConditionExpression:                 aws.String("qc_status = :validating AND qc_validation_until = :until AND attribute_not_exists(pdf_review_held) AND attribute_not_exists(pdf_reviews_pending)"),
 		ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld,
 		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":publish":    &types.AttributeValueMemberBOOL{Value: council.Site == nil},
-			":yes":        &types.AttributeValueMemberBOOL{Value: true},
-			":draft":      &types.AttributeValueMemberBOOL{Value: (council.Category == "" || council.Category == "Conseil municipal") && h.notifierFnName != "" && h.notifierFnName != "disabled" && h.notifierFnName != "placeholder"},
-			":a":          &types.AttributeValueMemberS{Value: "APPROVED"},
-			":ts":         &types.AttributeValueMemberS{Value: ts},
-			":p":          &types.AttributeValueMemberS{Value: string(paramsJSON)},
+			":publish": &types.AttributeValueMemberBOOL{Value: council.Site == nil},
+			":yes":     &types.AttributeValueMemberBOOL{Value: true},
+			":draft":   &types.AttributeValueMemberBOOL{Value: (council.Category == "" || council.Category == "Conseil municipal") && h.notifierFnName != "" && h.notifierFnName != "disabled" && h.notifierFnName != "placeholder"},
+			":a":       &types.AttributeValueMemberS{Value: "APPROVED"},
+			":ts":      &types.AttributeValueMemberS{Value: ts},
+
 			":cv":         &types.AttributeValueMemberN{Value: strconv.Itoa(completenessVersion)},
 			":nr":         &types.AttributeValueMemberN{Value: fmt.Sprintf("%.6f", neantRate)},
 			":bt":         &types.AttributeValueMemberN{Value: strconv.FormatInt(budgetTotal, 10)},
 			":validating": &types.AttributeValueMemberS{Value: "VALIDATING"},
+			":until":      &types.AttributeValueMemberN{Value: fmt.Sprint(h.validatingUntil)},
 		},
 	}
-	update.ExpressionAttributeValues[":proof"] = &types.AttributeValueMemberS{Value: shared.NewsletterProof(council.CouncilID, council.Date, council.Site, string(paramsJSON))}
-	update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && len(verdict.Violations) == 0}
+	if council.SentAt == "" {
+		*update.ConditionExpression += " AND attribute_not_exists(newsletter_sent_at) AND attribute_not_exists(newsletter_campaign_id)"
+		*update.UpdateExpression += ", newsletter_params_json = :p, newsletter_proof = :proof, newsletter_checks_ok = :checks"
+		update.ExpressionAttributeValues[":p"] = &types.AttributeValueMemberS{Value: string(paramsJSON)}
+		update.ExpressionAttributeValues[":proof"] = &types.AttributeValueMemberS{Value: shared.NewsletterProof(council.CouncilID, council.Date, council.Site, string(paramsJSON))}
+		update.ExpressionAttributeValues[":checks"] = &types.AttributeValueMemberBOOL{Value: council.baselineOK && newsletterChecksOK(verdict)}
+	} else {
+		*update.ConditionExpression += " AND newsletter_sent_at = :sent"
+		update.ExpressionAttributeValues[":sent"] = &types.AttributeValueMemberS{Value: council.SentAt}
+		update.ExpressionAttributeValues[":draft"] = &types.AttributeValueMemberBOOL{Value: false}
+	}
+	*update.UpdateExpression += " REMOVE qc_validation_until"
 	if err := guardApprovedDocuments(update, council); err != nil {
 		return err
 	}
@@ -505,7 +554,7 @@ func (h *ValidatorHandler) dispatchApproved(ctx context.Context, council *counci
 	if council.Site == nil {
 		h.requestPublication(ctx, council.CouncilID)
 	}
-	if council.CampaignID == 0 && (council.Category == "" || council.Category == "Conseil municipal") {
+	if council.SentAt == "" && council.CampaignID == 0 && (council.Category == "" || council.Category == "Conseil municipal") {
 		if err := h.invokeNotifier(ctx, council.CouncilID, params); err != nil {
 			return err
 		}
@@ -527,10 +576,11 @@ func (h *ValidatorHandler) releaseValidating(ctx context.Context, councilID stri
 			"council_id": &types.AttributeValueMemberS{Value: councilID},
 		},
 		UpdateExpression:    aws.String("SET qc_status = :pending REMOVE qc_validation_until"),
-		ConditionExpression: aws.String("qc_status = :validating"),
+		ConditionExpression: aws.String("qc_status = :validating AND qc_validation_until = :until"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":pending":    &types.AttributeValueMemberS{Value: "PENDING"},
 			":validating": &types.AttributeValueMemberS{Value: "VALIDATING"},
+			":until":      &types.AttributeValueMemberN{Value: fmt.Sprint(h.validatingUntil)},
 		},
 	})
 	var lost *types.ConditionalCheckFailedException
@@ -541,10 +591,23 @@ func (h *ValidatorHandler) releaseValidating(ctx context.Context, councilID stri
 }
 
 func (h *ValidatorHandler) generateNewsletterParams(ctx context.Context, council *councilRec, delibs []shared.DeliberationView) (*shared.NewsletterParams, error) {
+	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" && !shared.DocumentScopeAllows(council.CouncilID) {
+		return nil, fmt.Errorf("newsletter outside authorized scope")
+	}
 	nextMeeting := h.fetchNextMeeting(ctx)
 	totalCouncils, totalDelibs := h.fetchGlobalStats(ctx)
-	params, err := shared.GenerateNewsletterParams(ctx, h.geminiDeps,
-		council.Title, council.Date, toColdDelibs(delibs), nextMeeting, totalCouncils, totalDelibs)
+	deps := h.geminiDeps
+	if os.Getenv("API_COUNCIL_MICRO_USD") != "" || os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
+		deps.Budget = &shared.CouncilBudget{DB: h.ddb, Table: h.councilsTable, Council: council.CouncilID}
+		deps.WithReply = func(ctx context.Context, stage, request string, generate func() (string, error)) (string, error) {
+			return h.newsletterReply(ctx, council, stage, request, generate)
+		}
+	}
+	cold := toColdDelibs(delibs)
+	// The council GSI does not guarantee a stable order for equal keys.
+	slices.SortFunc(cold, func(a, b shared.ColdDeliberation) int { return strings.Compare(a.ID, b.ID) })
+	params, err := shared.GenerateNewsletterParams(ctx, deps,
+		council.Title, council.Date, cold, nextMeeting, totalCouncils, totalDelibs)
 	if err != nil {
 		return nil, fmt.Errorf("generate newsletter params for %s: %w", council.CouncilID, err)
 	}
@@ -641,6 +704,10 @@ func (h *ValidatorHandler) fetchDeliberations(ctx context.Context, councilID str
 			}
 		} else {
 			d.fingerprint = reviewedFingerprint(item, d)
+			if d.SourceFacts != nil && d.SourceFacts.Version == shared.DocumentReviewVersion && d.fingerprint == "" {
+				// S9 must also fail on paths without a site manifest.
+				d.FactCheckModel = ""
+			}
 		}
 		recs = append(recs, d)
 	}
@@ -821,7 +888,7 @@ func toColdDelibs(delibs []shared.DeliberationView) []shared.ColdDeliberation {
 			Contre:          d.VoteContre,
 			Abstention:      d.VoteAbstention,
 			ClimateImpact:   d.ClimateImpact,
-			IsSubstantial:   d.IsSubstantial || d.BudgetImpact >= 5000,
+			IsSubstantial:   (d.SourceFacts == nil || d.SourceFacts.Version != shared.DocumentReviewVersion) && (d.IsSubstantial || d.BudgetImpact >= 5000),
 			HasDisagreement: d.SourceFacts.HasKind("DISAGREEMENT"),
 			SourceFacts:     d.SourceFacts,
 			Summary:         d.Summary,

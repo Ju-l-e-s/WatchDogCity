@@ -35,7 +35,7 @@ func linkGrantSignature(ctx context.Context, pdf []byte, r *GeminiResult) {
 			}
 			award = f
 		}
-		if f.Kind == "CONDITION" && f.FinancialFactID == "" && f.Status == "CONDITIONNEL" && grantSignature.MatchString(canonicalQuote(f.Evidence.Excerpt)) {
+		if f.Kind == "CONDITION" && f.FinancialFactID == "" && (f.Status == "" || f.Status == "CONDITIONNEL") && grantSignature.MatchString(canonicalQuote(f.Evidence.Excerpt)) {
 			if condition != nil {
 				return
 			}
@@ -229,7 +229,7 @@ func finishFundingReview(ctx context.Context, original []byte, result *GeminiRes
 		return err
 	}
 	packet := *result.SourceFacts
-	if len(candidate.CriticalFacts) == len(result.CriticalFacts) {
+	if packet.Version == shared.SourceFactsVersion && len(candidate.CriticalFacts) == len(result.CriticalFacts) {
 		packet.ProofStatus = shared.ProofModelReviewed
 		packet.ReviewedPayloadSHA256 = digest(payload)
 	} else {

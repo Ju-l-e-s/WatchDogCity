@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -169,5 +172,33 @@ func TestBrevoDraftHTML(t *testing.T) {
 	}
 	if w.sends() != 0 || w.writes != 0 {
 		t.Fatal("unexpected side effects")
+	}
+}
+
+func TestOfflineCanonicalPipeline(t *testing.T) {
+	dir := os.Getenv("WDC_SIMULATION_DIR")
+	if dir == "" {
+		t.Skip("started by Worker simulation")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "letter"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var params NewsletterParams
+	if err = json.Unmarshal(b, &params); err != nil {
+		t.Fatal(err)
+	}
+	html, err := render(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if params.TotalDelibsInCouncil == 12 {
+		if len(params.Adopted)+len(params.Tensions)+len(params.Briefs) != 12 || !strings.Contains(html, "Proposition rejetée") || !strings.Contains(html, "Explorer les 12 documents") || strings.Contains(html, "Prochain Conseil") || !strings.Contains(html, "30 votes contre") {
+			t.Fatal("missing rejection or vote")
+		}
+		return
+	}
+	if !strings.Contains(html, "Approbation du projet") || !strings.Contains(html, "accès gratuit pour les habitants") || strings.Contains(html, "Abandon du projet") {
+		t.Fatal("missing or stale newsletter content")
 	}
 }

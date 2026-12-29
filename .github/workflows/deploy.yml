@@ -84,6 +84,35 @@ jobs:
       - name: Deploy to AWS
         run: |
           set -euo pipefail
+          if [ -n "${DOCUMENT_API_COUNCIL:-}" ]; then
+            if [ -z "${OPENAI_API_KEY:-}" ]; then
+              echo "::error::OPENAI_API_KEY is required for document processing."
+              exit 1
+            fi
+            umask 077
+            secret_dir=$(mktemp -d)
+            trap 'rm -rf -- "$secret_dir"' EXIT
+            printf '%s' "$OPENAI_API_KEY" > "$secret_dir/value"
+            unset OPENAI_API_KEY
+            if ! OPENAI_SECRET_VERSION=$(aws secretsmanager put-secret-value \
+                --secret-id watchdogcity-openai-api --secret-string "file://$secret_dir/value" \
+                --query VersionId --output text 2>"$secret_dir/error"); then
+              if ! grep -q 'ResourceNotFoundException' "$secret_dir/error"; then
+                echo "::error::Unable to update watchdogcity-openai-api. Check Secrets Manager permissions."
+                exit 1
+              fi
+              if ! OPENAI_SECRET_VERSION=$(aws secretsmanager create-secret \
+                  --name watchdogcity-openai-api --secret-string "file://$secret_dir/value" \
+                  --query VersionId --output text 2>"$secret_dir/error"); then
+                echo "::error::Unable to create watchdogcity-openai-api. Check Secrets Manager permissions."
+                exit 1
+              fi
+            fi
+            export OPENAI_SECRET_VERSION
+            rm -rf -- "$secret_dir"
+            trap - EXIT
+          fi
+          unset OPENAI_API_KEY
           cd cdk
           source .venv/bin/activate
           cdk deploy --all --require-approval never
@@ -94,6 +123,10 @@ jobs:
           OPS_EMAIL: ${{ secrets.OPS_EMAIL }}
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DOCUMENT_API_COUNCIL: ${{ vars.DOCUMENT_API_COUNCIL }}
+          DOCUMENT_API_FROM_DATE: ${{ vars.DOCUMENT_API_FROM_DATE }}
+          API_COUNCIL_MICRO_USD: ${{ vars.API_COUNCIL_MICRO_USD }}
           GEMINI_PDF_EXTRACT_MODEL: ${{ vars.GEMINI_PDF_EXTRACT_MODEL }}
           GEMINI_PDF_VERIFY_MODEL: ${{ vars.GEMINI_PDF_VERIFY_MODEL }}
           GEMINI_NEWSLETTER_WRITE_MODEL: ${{ vars.GEMINI_NEWSLETTER_WRITE_MODEL }}

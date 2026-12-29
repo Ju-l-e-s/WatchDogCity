@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -60,7 +59,7 @@ func validateNewsletterSourceLinks(params *NewsletterParams, cold []ColdDelibera
 			return d, false
 		}
 		if seen[id] != "" {
-			issues = append(issues, NewsletterFactIssue{Location: location, Claim: id, Reason: "Délibération répétée dans la newsletter."})
+			issues = append(issues, NewsletterFactIssue{Location: location, Claim: id, Reason: "Document répété dans la newsletter."})
 		}
 		seen[id] = section
 		if section == "tensions" && !nonUnanimousNewsletterItem(d) {
@@ -91,15 +90,13 @@ func validateNewsletterSourceLinks(params *NewsletterParams, cold []ColdDelibera
 		check(fmt.Sprintf("briefs[%d]", i), item.SourceID, "briefs", "", item.Tag)
 	}
 	for _, d := range cold {
-		if d.multipleAmounts() && seen[d.ID] == "" {
-			issues = append(issues, NewsletterFactIssue{Kind: "OMISSION", Location: "source", Claim: d.ID, Reason: "Délibération à montants distincts absente de la newsletter."})
-		}
 		if d.Contre != nil && *d.Contre > 0 && seen[d.ID] == "" {
 			issues = append(issues, NewsletterFactIssue{Kind: "OMISSION", Location: "tensions", Claim: d.ID, Reason: "Vote avec voix contre omis."})
-		}
-		if civicPriority(d) && seen[d.ID] != "adopted" && seen[d.ID] != "tensions" {
+		} else if civicPriority(d) && seen[d.ID] != "adopted" && seen[d.ID] != "tensions" {
 			issues = append(issues, NewsletterFactIssue{Kind: "OMISSION", Location: "adopted", Claim: d.ID,
 				Reason: "Sujet à large portée citoyenne absent des articles principaux."})
+		} else if seen[d.ID] == "" {
+			issues = append(issues, NewsletterFactIssue{Kind: "OMISSION", Location: "source", Claim: d.ID, Reason: "Document validé absent de la newsletter."})
 		}
 	}
 	if len(issues) > 0 {
@@ -132,8 +129,8 @@ func parseNewsletterFactVerdict(raw string) error {
 	if err := dec.Decode(&verdict); err != nil {
 		return fmt.Errorf("parse newsletter fact check: %w", err)
 	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return fmt.Errorf("parse newsletter fact check: trailing data")
+	if !UniqueJSONKeys(raw) {
+		return fmt.Errorf("parse newsletter fact check: ambiguous JSON")
 	}
 	if verdict.Supported == nil || verdict.Issues == nil || (*verdict.Supported && len(verdict.Issues) > 0) {
 		return &NewsletterFactCheckError{}
@@ -152,13 +149,29 @@ func parseNewsletterFactVerdict(raw string) error {
 	return &NewsletterFactCheckError{Issues: verdict.Issues}
 }
 
+// Hide retired fields only for v3. Legacy audit inputs keep their original shape.
+func newsletterAuditSources(cold []ColdDeliberation) ([]byte, error) {
+	rows := make([]any, len(cold))
+	for i, d := range cold {
+		rows[i] = d
+		if d.SourceFacts != nil && d.SourceFacts.Version == DocumentReviewVersion {
+			rows[i] = struct {
+				ColdDeliberation
+				ClimateImpact *string `json:",omitempty"`
+				IsSubstantial *bool   `json:",omitempty"`
+			}{ColdDeliberation: d}
+		}
+	}
+	return json.Marshal(rows)
+}
+
 // VerifyNewsletterFacts checks the final public copy against the source facts.
 // It fails closed on unsupported claims. It does not replace the PDF check in
 // the Worker: the newsletter verifier can only see the stored deliberation facts.
 func VerifyNewsletterFacts(ctx context.Context, deps GeminiDeps, cold []ColdDeliberation, params *NewsletterParams) error {
 	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
-	sources, err := json.Marshal(cold)
+	sources, err := newsletterAuditSources(cold)
 	if err != nil {
 		return fmt.Errorf("marshal newsletter fact sources: %w", err)
 	}
@@ -189,14 +202,7 @@ func VerifyNewsletterFacts(ctx context.Context, deps GeminiDeps, cold []ColdDeli
 		model = GeminiFlashModel
 	}
 	cfg := GeminiJSONConfig(model, genai.ThinkingLevelMedium, newsletterFactSchema, 16384)
-	resp, err := CallGeminiWithRetry(ctx, ObserveGemini("newsletter_verify", model, cfg, func(ctx context.Context) (*genai.GenerateContentResponse, error) {
-		return client.Models.GenerateContent(ctx, model,
-			[]*genai.Content{{Role: "user", Parts: []*genai.Part{{Text: prompt}}}}, cfg)
-	}), 4)
-	if err != nil {
-		return fmt.Errorf("newsletter fact check call: %w", err)
-	}
-	raw, err := GeminiJSONText(resp)
+	raw, err := deps.newsletterJSON(ctx, client, "newsletter_verify", model, prompt, cfg)
 	if err != nil {
 		return err
 	}

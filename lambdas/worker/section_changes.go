@@ -111,3 +111,42 @@ func sectionChanges(page string, n int, pair []*shared.SourceFact) []shared.Sour
 	}
 	return changes
 }
+
+// A single total column, a complete labelled row and two section totals.
+// Treat an internal transfer as a component, never as municipal revenue.
+var transferRow = regexp.MustCompile(`(?i)\bLibellé chapitre Total (023 Virement à la section d'investissement ([0-9]+(?: [0-9]{3})*,[0-9]{2}))(?: |$)`)
+
+func (d *factDraft) recoverTransfer(pages []sourcePage) error {
+	sections := map[string]bool{}
+	for _, f := range d.Facts {
+		if f.Money != nil && f.Money.Role == "TOTAL" {
+			sections[f.Money.Category] = true
+		}
+	}
+	if !sections["FONCTIONNEMENT"] || !sections["INVESTISSEMENT"] {
+		return nil
+	}
+	var row *shared.SourceFact
+	for i, p := range pages {
+		for _, m := range transferRow.FindAllStringSubmatch(p.text, -1) {
+			n, e := printedCents(m[2])
+			if e != nil || row != nil {
+				return inventoryHold("ambiguous section transfer")
+			}
+			row = &shared.SourceFact{ID: "section_transfer", Kind: "FINANCE", Status: "CONSTATE", Audience: "ARTICLE", Label: "Virement du fonctionnement vers l’investissement", Money: &shared.SourceMoney{Cents: &n, Category: "FONCTIONNEMENT", Role: "COMPOSANTE"}, Evidence: shared.PDFPassage{Page: i + 1, Excerpt: m[1], Cell: "023 / Total"}}
+		}
+	}
+	if row == nil {
+		return nil
+	}
+	for _, f := range d.Facts {
+		if f.Money != nil && strings.Contains(strings.ToLower(f.Label+" "+f.Evidence.Excerpt), "virement") {
+			if !validCents(f.Money.Cents) || *f.Money.Cents != *row.Money.Cents || f.Audience == "EXTRACTION" {
+				return inventoryHold("conflicting section transfer")
+			}
+			return nil
+		}
+	}
+	d.Facts = append(d.Facts, *row)
+	return nil
+}

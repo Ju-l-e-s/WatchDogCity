@@ -181,6 +181,9 @@ func (d *notifierDeps) handle(ctx context.Context, event NotifierEvent) error {
 	if !council.ready() || (council.Category != "" && council.Category != "Conseil municipal") {
 		return fmt.Errorf("council %s must be an APPROVED Conseil municipal", event.CouncilID)
 	}
+	if council.NewsletterSentAt != "" {
+		return nil
+	}
 	if council.NewsletterCampaignID != 0 {
 		sent, err := d.syncSentCampaign(ctx, event.CouncilID, council.NewsletterCampaignID)
 		if err != nil {
@@ -226,6 +229,9 @@ func (d *notifierDeps) handle(ctx context.Context, event NotifierEvent) error {
 	latest, err := d.fetchCouncil(ctx, event.CouncilID)
 	if err != nil {
 		return err
+	}
+	if latest.NewsletterSentAt != "" {
+		return nil
 	}
 	if !latest.ready() || latest.NewsletterParamsJSON != council.NewsletterParamsJSON {
 		return errors.New("approved newsletter changed while preparing draft; retry with current content")
@@ -390,7 +396,7 @@ func (d *notifierDeps) recordCampaignID(ctx context.Context, councilID string, c
 			"council_id": &types.AttributeValueMemberS{Value: councilID},
 		},
 		UpdateExpression:    aws.String("SET newsletter_campaign_id = :id REMOVE newsletter_draft_request, qc_draft_pending"),
-		ConditionExpression: aws.String("attribute_not_exists(newsletter_campaign_id) OR newsletter_campaign_id = :id"),
+		ConditionExpression: aws.String("attribute_not_exists(newsletter_sent_at) AND (attribute_not_exists(newsletter_campaign_id) OR newsletter_campaign_id = :id)"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":id": &types.AttributeValueMemberN{Value: fmt.Sprint(campaignID)},
 		},

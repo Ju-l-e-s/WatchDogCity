@@ -18,8 +18,8 @@ EventBridge (tous les jours à 16 h UTC)
                     └─► Worker Lambda (Go, ARM64)
                             ├─ Réserve le PDF dans DynamoDB avant tout appel Gemini.
                             ├─ Télécharge le PDF depuis le site municipal
-                            ├─ Extrait & analyse les données structurées via Gemini (gemini-3.5-flash-lite, configurable)
-                            ├─ Vérifie candidat et PDF avec Gemini 3.8 Flash, configurable.
+                            ├─ Extrait les faits sourcés avec Gemini, contrôle et projette les données avec PDFium et Go.
+                            ├─ Vérifie le candidat et le PDF complet avec Sol (contrat v3).
                             ├─ Écrit la fiche vérifiée et comptée, incrémente le compteur et libère sa réservation dans une transaction.
                             └─ Un rejet critique ou une réservation non résolue bloque l’approbation globale. Les autres fiches restent publiables après validation documentaire.
 
@@ -47,7 +47,7 @@ Validator Lambda (Go, ARM64) — Validation documentaire et éditoriale
 
 Pour rééditer une newsletter d'un conseil déjà approuvé et encore non envoyé, l'événement manuel `{"council_id":"…","refresh_newsletter":true}` relance les contrôles QC et la génération Gemini depuis les délibérations stockées. Il remplace les paramètres et leur preuve seulement si le conseil reste `APPROVED`, sans verrou, réservation ni envoi. Il ne déclenche ni publication ni envoi. Le Notifier exige `fact_check_version` dans les paramètres validés, puis actualise le sujet, les paramètres et la liste du brouillon Brevo existant avant le nouvel essai. Un échec de cette actualisation bloque l'envoi.
 
-Le Worker vérifie l’extraction contre le PDF avant d’enregistrer la fiche définitive. Les candidats et rapports temporaires restent privés. Le Validator vérifie les identifiants source de chaque rubrique de newsletter, les montants, les votes et l'introduction, puis fait relire le texte final par Gemini à partir des champs contrôlés. Une erreur de contenu peut déclencher au plus deux réécritures guidées par les constats ; chaque nouvelle version repasse tous les contrôles. Une réponse absente, invalide ou défavorable suspend la newsletter sans retirer les fiches validées. Les anciens conseils n'ont pas automatiquement cette preuve de relecture PDF ; leur remise à niveau reste un chantier de backfill.
+Le Worker exige une revue favorable de la révision exacte avant d’enregistrer la fiche définitive. Il peut persister un seul lot de corrections sourcées et soumet alors le contenu entier à une nouvelle revue. Les candidats et rapports temporaires restent privés. Le Validator vérifie les identifiants source de chaque rubrique de newsletter, les montants, les votes et l'introduction, puis fait relire le texte final par Gemini à partir des champs contrôlés. Une erreur de contenu peut déclencher au plus deux réécritures guidées par les constats ; chaque nouvelle version repasse tous les contrôles. Une réponse absente, invalide ou défavorable suspend la newsletter sans retirer les fiches validées. Les anciens conseils n'ont pas automatiquement cette preuve de relecture PDF ; leur remise à niveau reste un chantier de backfill.
 
 À chaque passage, l'Orchestrator compare les PDF des conseils déjà traités avec leur liste source enregistrée. Un changement confirmé de la liste retire l’approbation documentaire et nécessite une revalidation contrôlée. Un fichier révisé sous le même identifiant reste un cas à traiter. Les anciens conseils sans liste source restent à inventorier séparément.
 
@@ -118,12 +118,16 @@ Une anomalie grave liée à une fiche empêche son approbation documentaire. Les
 | **D10** | Balisage Fuité (WARN) | Le résumé ou le texte décisionnel contient du code HTML, des liens markdown, ou des appels à l'action promotionnels (`En savoir plus`, `Voir sur le site`, `→`). |
 | **D11** | Réattribution de surface | Un impact présente la surface totale de terrains cédés comme une surface d'espaces paysagers alors que le résumé ne justifie pas cette attribution. |
 
+« Néant » signale qu’aucun impact n’est renseigné et reste masqué. Une absence d’effet établie est une affirmation sourcée, rendue avec ses limites. Un champ invalide reste bloquant.
+
 ### 3.2 Règles Statistiques (ValidateStatistical - HIGH = Quarantaine)
+
+S2 à S4 sont informatives, y compris pour la rédaction et la réactualisation de la newsletter. Le balisage détecté par D10 reste bloquant pour sa diffusion.
 
 | Réf | Règle | Sévérité | Condition d'Échec |
 |---|---|---|---|
 | **S1** | Conseil Vide | **HIGH** | `processed_pdfs` > 0 mais aucune délibération n'a été insérée en base pour ce conseil. |
-| **S2** | Plafond Néant | **HIGH** | Plus de 65% des délibérations du conseil retournent un impact qualifié de `"Néant"`. |
+| **S2** | Impacts non renseignés | **WARN** | Plus de 65% des délibérations du conseil retournent un impact qualifié de `"Néant"`. |
 | **S3** | Dérive du Néant | **WARN** | Le taux de `"Néant"` s'écarte de la moyenne historique avec un z-score > 3.0 (nécessite une base historique de ≥ 5 conseils approuvés). |
 | **S4** | Effondrement des Catégories | **WARN** | Toutes les délibérations partagent exactement le même thème (`topic_tag`) pour un conseil de ≥ 4 délibérations. |
 | **S5** | Aberration Budgétaire | **HIGH** | Une délibération unique affiche un impact > 500 000 000 EUR. |

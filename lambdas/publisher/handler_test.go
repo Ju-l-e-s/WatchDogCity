@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/watchdog/shared"
@@ -391,4 +394,74 @@ func TestSitePublicationIsBoundToApprovedRows(t *testing.T) {
 	require.True(t, stale.Councils[0].Partial)
 	_, err = publicationAck("C", stale)
 	require.Error(t, err)
+}
+
+func TestActCoverageUsesOnlyIdentifiedDocuments(t *testing.T) {
+	ids := []string{"D01-2026_001.pdf", "D02-2026_002.pdf", "MOTION-2026_003.pdf", "D04-2026_004-MOTION.pdf"}
+	rows := []DeliberationRecord{{ID: ids[1]}, {ID: ids[2]}, {ID: ids[3]}}
+	require.Equal(t, &ActCoverage{Deliberations: 1, ExpectedDeliberations: 2, Motions: 2, ExpectedMotions: 2}, actCoverage(ids, rows))
+	require.Nil(t, actCoverage(append(ids, "annexe.pdf"), rows))
+	require.Nil(t, actCoverage(ids, append(rows, rows[0])))
+}
+
+func TestOfflineCanonicalPipeline(t *testing.T) {
+	dir := os.Getenv("WDC_SIMULATION_DIR")
+	if dir == "" {
+		t.Skip("started by Worker simulation")
+	}
+	var c CouncilRecord
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.sim"))
+	single := len(paths) == 0
+	if single {
+		paths = []string{filepath.Join(dir, "row")}
+	}
+	var rows []DeliberationRecord
+	for _, file := range append(paths, filepath.Join(dir, "council")) {
+		b, e := os.ReadFile(file)
+		require.NoError(t, e)
+		item, e := attributevalue.UnmarshalMapJSON(b)
+		require.NoError(t, e)
+		if filepath.Base(file) == "council" {
+			require.NoError(t, attributevalue.UnmarshalMap(item, &c))
+			continue
+		}
+		var d DeliberationRecord
+		require.NoError(t, attributevalue.UnmarshalMap(item, &d))
+		d.fingerprint = shared.SiteFingerprint(item)
+		rows = append(rows, d)
+	}
+	build := func() *DataJSON {
+		out, e := buildDataJSON(t.Context(), nil, []CouncilRecord{c}, map[string][]DeliberationRecord{c.CouncilID: rows})
+		require.NoError(t, e)
+		return out
+	}
+	out := build()
+	require.Len(t, out.Councils, 1)
+	require.False(t, out.Councils[0].Partial)
+	b, e := json.Marshal(out)
+	require.NoError(t, e)
+	if single {
+		require.Contains(t, string(b), "Approbation du projet")
+		require.NotContains(t, string(b), "Abandon du projet")
+		require.Contains(t, string(b), "accès gratuit pour les habitants")
+	} else {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "site.sim.json"), b, 0600))
+		require.Len(t, out.Councils[0].Deliberations, 12)
+		require.Equal(t, &ActCoverage{11, 11, 1, 1}, out.Councils[0].Coverage)
+		for _, d := range out.Councils[0].Deliberations {
+			require.NotEmpty(t, d.EssentialFacts)
+		}
+		require.Contains(t, string(b), "Proposition rejetée")
+	}
+	rows[0].fingerprint = "changed"
+	if single {
+		require.Empty(t, build().Councils)
+		return
+	}
+	partial := build().Councils[0]
+	require.True(t, partial.Partial)
+	require.Len(t, partial.Deliberations, 11)
+	for _, d := range partial.Deliberations {
+		require.NotEqual(t, rows[0].ID, d.ID)
+	}
 }

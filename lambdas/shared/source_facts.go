@@ -7,9 +7,10 @@ import (
 )
 
 const (
-	SourceFactsVersion = 2
-	ProofStructural    = "STRUCTURAL"
-	ProofModelReviewed = "MODEL_REVIEWED"
+	SourceFactsVersion    = 2 // Existing records and sessions.
+	DocumentReviewVersion = 3
+	ProofStructural       = "STRUCTURAL"
+	ProofModelReviewed    = "MODEL_REVIEWED"
 )
 
 type PDFPassage struct {
@@ -28,9 +29,12 @@ type SourceMoney struct {
 }
 
 type SourceVote struct {
-	For     *int `json:"for" dynamodbav:"for"`
-	Against *int `json:"against" dynamodbav:"against"`
-	Abstain *int `json:"abstain" dynamodbav:"abstain"`
+	// PDFium supplies independent literal passages, without the names next to each count.
+	Rows    []PDFPassage `json:"rows,omitempty" dynamodbav:"rows,omitempty"`
+	Result  *PDFPassage  `json:"result,omitempty" dynamodbav:"result,omitempty"`
+	For     *int         `json:"for" dynamodbav:"for"`
+	Against *int         `json:"against" dynamodbav:"against"`
+	Abstain *int         `json:"abstain" dynamodbav:"abstain"`
 }
 
 type SourceComparison struct {
@@ -58,8 +62,10 @@ type SourceFact struct {
 
 type SourceFacts struct {
 	Version               int          `json:"version" dynamodbav:"version"`
+	OriginalSHA256        string       `json:"original_sha256,omitempty" dynamodbav:"original_sha256,omitempty"`
 	PDFSHA256             string       `json:"pdf_sha256" dynamodbav:"pdf_sha256"`
 	ProofStatus           string       `json:"proof_status" dynamodbav:"proof_status"`
+	ResponseSHA256        string       `json:"response_sha256,omitempty" dynamodbav:"response_sha256,omitempty"`
 	ReviewedPayloadSHA256 string       `json:"reviewed_payload_sha256,omitempty" dynamodbav:"reviewed_payload_sha256,omitempty"`
 	Facts                 []SourceFact `json:"facts" dynamodbav:"facts"`
 }
@@ -140,7 +146,8 @@ func formatSourceCents(cents int64) string {
 }
 
 func (s *SourceFacts) Reviewed() bool {
-	return s != nil && s.Version == SourceFactsVersion && s.ProofStatus == ProofModelReviewed &&
+	return s != nil && ((s.Version == SourceFactsVersion && s.ResponseSHA256 == "") ||
+		(s.Version == DocumentReviewVersion && isSHA256(s.ResponseSHA256))) && s.ProofStatus == ProofModelReviewed &&
 		len(s.Facts) > 0 && isSHA256(s.PDFSHA256) && isSHA256(s.ReviewedPayloadSHA256)
 }
 
@@ -171,8 +178,12 @@ func (s *SourceFacts) MultipleAmounts() bool {
 	if !s.Reviewed() {
 		return false
 	}
+	return multipleAmounts(s.Facts)
+}
+
+func multipleAmounts(facts []SourceFact) bool {
 	count := 0
-	for _, f := range s.Facts {
+	for _, f := range facts {
 		if f.Kind == "FINANCE" && f.Audience != "EXTRACTION" && f.Money != nil && f.Money.Cents != nil && *f.Money.Cents != 0 && (f.Money.Role == "MONTANT" || f.Money.Role == "TOTAL" || f.Money.Role == "PLAFOND") {
 			count++
 		}

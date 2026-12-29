@@ -353,7 +353,28 @@ func (o *orchestrator) handle(ctx context.Context, event OrchestratorEvent) (res
 			)
 		}
 
+		var pins *types.AttributeValueMemberM
+		if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" || os.Getenv("DOCUMENT_API_COUNCIL") != "" {
+			if !allowsMunicipalCouncil(council) {
+				continue
+			}
+			stored := existing.Item["approved_pdf_sha256"]
+			if (protected || existing.Item["site_approval"] != nil) && stored == nil {
+				errs = append(errs, fmt.Errorf("council %s: protected council has no PDF authorization", council.CouncilID))
+				continue
+			}
+			pins, err = municipalManifest(ctx, pdfs, stored)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("council %s: %w", council.CouncilID, err))
+				continue
+			}
+		}
 		input := buildCouncilUpdateInput(o.councilsTable, council, expectedIDs, len(processedSet), time.Now().UTC())
+		if pins != nil {
+			input.UpdateExpression = aws.String(*input.UpdateExpression + ", approved_pdf_sha256 = if_not_exists(approved_pdf_sha256, :pins)")
+			input.ConditionExpression = aws.String(*input.ConditionExpression + " AND (attribute_not_exists(approved_pdf_sha256) OR approved_pdf_sha256 = :pins)")
+			input.ExpressionAttributeValues[":pins"] = pins
+		}
 		if o.cloud != nil && !event.DraftOnly && len(existing.Item) == 0 && council.Unambiguous && council.Category == "Conseil municipal" {
 			read, cancel := context.WithTimeout(ctx, 5*time.Second)
 			policy, e := o.cloud.Policy(read)

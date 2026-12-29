@@ -191,7 +191,12 @@ def main():
         if not c.get("expected_pdfs"):
             return ""
         status = "Publication partielle" if c.get("partial") else "Séance complète"
-        return f"{status} · {int(c['available_pdfs'])} délibérations publiées sur {int(c['expected_pdfs'])}"
+        documents = f"{status} · Documents {int(c['available_pdfs'])}/{int(c['expected_pdfs'])}"
+        a = c.get("act_coverage")
+        if not a:
+            return documents
+        return (f"{documents} · Délibérations {int(a['deliberations'])}/{int(a['expected_deliberations'])}"
+                f" · Motions {int(a['motions'])}/{int(a['expected_motions'])}")
 
     all_deliberations = []
     themes = {}
